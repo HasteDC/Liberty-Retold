@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 thread_local! {
     static USED: bool = Settings::flag("Graphics", "EffectLights", true);
-    static FALLOFFS: [Rc<[f32]>; GlowLights::REACHES.len()] = GlowLights::REACHES.map(GlowLights::falloff);
+    static FALLOFFS: Vec<Rc<[f32]>> = (0..GlowLights::REACHES).map(|step| GlowLights::falloff(GlowLights::reach(step))).collect();
     static ROOM_GLOWS: RefCell<Vec<FxGlow>> = RefCell::default();
 }
 
@@ -19,21 +19,32 @@ thread_local! {
 pub struct GlowLights;
 
 impl GlowLights {
-    /** How far glows shine, in their own radii. Each takes the first reach at which it is faint enough. */
-    const REACHES: [f32; 4] = [4.0, 8.0, 14.0, 24.0];
+    /** How many reaches there are for glows, how far the nearest and the farthest one shines, in radii of the glow.
+    Each glow takes the first at which it is faint enough. They lie so close that no glow is seen to change its own. */
+    const REACHES: usize = 16;
+    const NEAREST_REACH: f32 = 4.0;
+    const FARTHEST_REACH: f32 = 24.0;
     /** The energy a glow may have left at the end of its reach. */
     const LEFT_AT_END: f32 = 0.01;
     /** How much stronger the lights are than the glows are bright. Sprites of effects are made to be seen against
     space, much fainter than what they show would be. */
     const STRENGTH: f32 = 2.0;
-    /** Glows with less energy than this are not worth a light. */
+    /** Glows with less energy than this are not worth a light. Those with a little more fade in. */
     const FAINTEST: f32 = 0.01;
+    /** How many seconds it takes until most of a change is seen. A flame is made of sprites that come and go at random,
+    and its light is not to flicker with each. */
+    const SETTLING_SECONDS: f32 = 0.25;
     /** The most glows that light a scene. The ones that look largest and brightest are taken. */
     const MOST: usize = 256;
 
     /** Whether effects light what is around them, which the settings can forbid. */
     pub fn are_used() -> bool {
         USED.with(|used| *used) && ListedLights::are_used()
+    }
+
+    fn reach(step: usize) -> f32 {
+        let share = step as f32 / (Self::REACHES - 1) as f32;
+        Self::NEAREST_REACH * (Self::FARTHEST_REACH / Self::NEAREST_REACH).powf(share)
     }
 
     /** How a disc that glows lights a surface facing it at even steps over its reach, as the display shows it. */
@@ -76,16 +87,19 @@ impl GlowLights {
         } else {
             glow.position
         };
-        let energy = glow.energy * Self::STRENGTH;
-        let faint = |reach: &f32| energy.max_element() < Self::LEFT_AT_END * (1.0 + reach * reach);
-        let reach = Self::REACHES
-            .iter()
-            .position(faint)
-            .unwrap_or(Self::REACHES.len() - 1);
+        let brightest = glow.energy.max_element();
+        let fading_in = ((brightest - Self::FAINTEST) / Self::FAINTEST).clamp(0.0, 1.0);
+        let energy = glow.energy * (Self::STRENGTH * fading_in);
+        let radii = (energy.max_element() / Self::LEFT_AT_END - 1.0)
+            .max(0.0)
+            .sqrt();
+        let step = (0..Self::REACHES - 1)
+            .find(|step| Self::reach(*step) >= radii)
+            .unwrap_or(Self::REACHES - 1);
         let mut light = Light {
             r#type: LightType::Point,
             diffuse: energy.powf(1.0 / 2.2).extend(1.0),
-            range: glow.radius * Self::REACHES[reach],
+            range: glow.radius * Self::reach(step),
             constant_attenuation: 1.0,
             ..Light::default()
         };
@@ -94,7 +108,7 @@ impl GlowLights {
             light,
             group: ListedLight::EVERY_GROUP,
             from_effect: true,
-            curve: Some(FALLOFFS.with(|falloffs| falloffs[reach].clone())),
+            curve: Some(FALLOFFS.with(|falloffs| falloffs[step].clone())),
         }
     }
 
@@ -109,8 +123,9 @@ impl GlowLights {
         ROOM_GLOWS.take()
     }
 
-    /** A glow between two others, so that it does not flicker with single particles. */
-    pub fn between(last: Option<FxGlow>, new: Option<FxGlow>, share: f32) -> Option<FxGlow> {
+    /** What is seen of a glow some seconds after the last one. */
+    pub fn settled(last: Option<FxGlow>, new: Option<FxGlow>, seconds: f32) -> Option<FxGlow> {
+        let share = 1.0 - (-seconds / Self::SETTLING_SECONDS).exp();
         let dark = |glow: FxGlow| FxGlow {
             energy: Vec3::ZERO,
             ..glow

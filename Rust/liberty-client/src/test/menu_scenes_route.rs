@@ -5,7 +5,8 @@ use crate::test::TestRoute;
 use liberty_rendering::interop::RenderHost;
 
 /** Captures a menu's background scene at fixed frames. With Game.FixedFrameRate set, two runs of one program give
-the same pictures, so that a change to the renderer can be compared by pixel. LIBERTY_TEST_SCENE is the scene. */
+the same pictures, so that a change to the renderer can be compared by pixel. LIBERTY_TEST_SCENE is the scene.
+LIBERTY_TEST_PICTURES captures as many frames in a row, from frame 900 on, to see whether the picture is steady. */
 pub struct MenuScenesRoute;
 
 impl MenuScenesRoute {
@@ -19,6 +20,14 @@ impl MenuScenesRoute {
             .and_then(|scene| scene.parse().ok())
             .unwrap_or(0)
     }
+    fn captured_frames() -> Vec<u32> {
+        const FIRST_OF_ROW: u32 = 900;
+        TestDriver::variable("LIBERTY_TEST_PICTURES")
+            .and_then(|count| count.parse::<u32>().ok())
+            .map_or(Self::CAPTURED_FRAMES.to_vec(), |count| {
+                (FIRST_OF_ROW..FIRST_OF_ROW + count).collect()
+            })
+    }
     fn prepare() {
         Intro::choose_scene(Self::scene());
     }
@@ -30,7 +39,7 @@ impl MenuScenesRoute {
             return;
         };
         let mut frame = 0;
-        for captured in Self::CAPTURED_FRAMES {
+        for captured in Self::captured_frames() {
             while frame < captured {
                 RouteSteps::next().await;
                 frame += 1;

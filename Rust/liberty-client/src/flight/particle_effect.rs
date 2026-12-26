@@ -398,14 +398,13 @@ pub fn particle_effect_update<This: ParticleEffect + ?Sized>(
         alchemy_effect.update_transforms();
         alchemy_effect.update(seconds);
         if !base.has_light.get() && GlowLights::are_used() {
-            const SHARE: f32 = 0.5;
             let to_effect = world.inverse();
             let glow = alchemy_effect.glow().map(|glow| FxGlow {
                 position: to_effect.transform_point3(glow.position),
                 ..glow
             });
             base.glow
-                .set(GlowLights::between(base.glow.get(), glow, SHARE));
+                .set(GlowLights::settled(base.glow.get(), glow, seconds));
         }
     }
     true
