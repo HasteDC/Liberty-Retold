@@ -44,6 +44,7 @@ use crate::test::InputRoute;
 use crate::test::JumpRoute;
 use crate::test::MeetRoute;
 use crate::test::MenuRoute;
+use crate::test::MenuScenesRoute;
 use crate::test::MissionAcceptRoute;
 use crate::test::MissionBattleRoute;
 use crate::test::MissionRunRoute;
@@ -167,6 +168,7 @@ impl TestDriver {
         ThnRoute::ROUTE,
         AudioRoute::ROUTE,
         FramesRoute::ROUTE,
+        MenuScenesRoute::ROUTE,
         MultiplayerTradeRoute::ROUTE,
         MultiplayerRelogRoute::ROUTE,
         MultiplayerEquipmentRoute::ROUTE,

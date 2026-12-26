@@ -47,6 +47,8 @@ mod meet_route;
 #[cfg(feature = "testing")]
 mod menu_route;
 #[cfg(feature = "testing")]
+mod menu_scenes_route;
+#[cfg(feature = "testing")]
 mod mission_accept_route;
 #[cfg(feature = "testing")]
 mod mission_battle_route;
@@ -163,6 +165,8 @@ pub use market_test_purchase::*;
 pub use meet_route::*;
 #[cfg(feature = "testing")]
 pub use menu_route::*;
+#[cfg(feature = "testing")]
+pub use menu_scenes_route::*;
 #[cfg(feature = "testing")]
 pub use mission_accept_route::*;
 #[cfg(feature = "testing")]

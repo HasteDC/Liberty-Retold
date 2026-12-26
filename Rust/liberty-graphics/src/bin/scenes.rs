@@ -11,9 +11,9 @@ mod tool {
     use liberty_graphics::testing;
     use liberty_graphics::textures::{TextureLibrary, TextureLibraryRef};
     use liberty_graphics::{
-        BlendFactor, BuffersInfo, ColorDepth, CompareFunction, CullMode, DrawTrace, FillMode,
-        Light, Material, MaterialColorSource, PipelineTexture, PixelFormat, PixelRectangle,
-        RenderPipeline, RenderPipelineRef, TextureAddress, TextureArgument,
+        AntiAliasing, BlendFactor, BuffersInfo, ColorDepth, CompareFunction, CullMode, DrawTrace,
+        FillMode, Light, Material, MaterialColorSource, PipelineTexture, PixelFormat,
+        PixelRectangle, RenderPipeline, RenderPipelineRef, TextureAddress, TextureArgument,
         TextureCoordinateGeneration, TextureFilter, TextureOperation, TextureTransformFlags,
     };
     use liberty_platform::{DacomCrc, FogMode, LightType, PrimitiveType, VertexFormat};
@@ -916,7 +916,7 @@ mod tool {
         }
     }
 
-    fn scenes(data: &str, output: &str, textures: &str) {
+    fn scenes(data: &str, output: &str, textures: &str, world: Option<AntiAliasing>) {
         DataFolder::open(data);
         let _ = FileSystem::create_directory(&FileSystem::join(output, "geometry"));
         for (name, geometry) in geometries() {
@@ -989,6 +989,7 @@ mod tool {
                     presentation_interval: 0,
                     buffer_count: 2,
                     flip: true,
+                    anti_aliasing: world.unwrap_or_default(),
                     ..Default::default()
                 };
                 let mut pipeline = pipeline.borrow_mut();
@@ -999,10 +1000,14 @@ mod tool {
                 pipeline.set_trace(Some(trace.clone()));
                 pipeline.set_clear_color(0xFF203050);
                 pipeline.begin_scene();
+                if world.is_some() {
+                    pipeline.begin_world();
+                }
                 pipeline.clear(true, true, None);
             }
             scenes.run(scene);
             let mut pipeline = pipeline.borrow_mut();
+            pipeline.end_world();
             pipeline.end_scene();
             pipeline.capture_next_frame(Some(&FileSystem::join(output, &format!("{scene}.bmp"))));
             pipeline.present();
@@ -1409,9 +1414,14 @@ mod tool {
     pub fn main() {
         let arguments: Vec<String> = std::env::args().collect();
         match arguments.get(1).map(String::as_str) {
-            Some("scenes") if arguments.len() >= 5 => {
-                scenes(&arguments[2], &arguments[3], &arguments[4])
-            }
+            Some("scenes") if arguments.len() >= 5 => scenes(
+                &arguments[2],
+                &arguments[3],
+                &arguments[4],
+                arguments
+                    .get(5)
+                    .and_then(|name| AntiAliasing::from_name(name)),
+            ),
             Some("decode") if arguments.len() >= 4 => decode(&arguments[2], &arguments[3]),
             Some("stored") if arguments.len() >= 6 => {
                 stored(&arguments[2], &arguments[3], &arguments[4], &arguments[5])
@@ -1427,7 +1437,7 @@ mod tool {
             ),
             _ => {
                 println!(
-                    "liberty-graphics-scenes scenes <data> <output> <textures.txt> | decode <data> <output.txt> | compare <left> <right> <difference> [tolerance]"
+                    "liberty-graphics-scenes scenes <data> <output> <textures.txt> [anti-aliasing of the world they are drawn in] | decode <data> <output.txt> | compare <left> <right> <difference> [tolerance]"
                 );
             }
         }
