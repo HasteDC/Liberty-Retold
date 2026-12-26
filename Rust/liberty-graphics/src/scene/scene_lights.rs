@@ -6,6 +6,7 @@ use glam::{Mat4, Vec4Swizzles};
 use liberty_platform::LightType;
 
 use crate::fixed_function::LightConstants;
+use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
 use crate::scene::{LightGrid, LightReach, ListedLight};
 
@@ -85,7 +86,7 @@ impl SceneLights {
     }
 
     /** What the scene shader has to know of the list and the grid. */
-    pub fn shader_constants() -> [(&'static str, f64); 7] {
+    pub fn shader_constants() -> [(&'static str, f64); 8] {
         [
             ("GRID_COLUMNS", LightGrid::COLUMNS as f64),
             ("GRID_ROWS", LightGrid::ROWS as f64),
@@ -97,6 +98,10 @@ impl SceneLights {
             ),
             ("CURVE_STEPS", ListedLight::CURVE_STEPS as f64),
             ("LIGHT_REACH", ListedLight::REACH as f64),
+            (
+                "LINEAR_LIGHT",
+                GraphicsSettings::linear_light() as u32 as f64,
+            ),
         ]
     }
 

@@ -24,6 +24,12 @@ impl GraphicsSettings {
         Self::number("PixelLighting", 1) != 0
     }
 
+    /** Whether the light of the world adds up by its energy, as it does in nature, and what is brighter than white is
+    brought back below it instead of being cut off. */
+    pub fn linear_light() -> bool {
+        Self::pixel_lighting() && Self::number("LinearLight", 1) != 0
+    }
+
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

@@ -55,6 +55,21 @@ override GRID_FIRST_DEPTH: f32;
 override GRID_SLICES_PER_OCTAVE: f32;
 override CURVE_STEPS: u32;
 override LIGHT_REACH: f32;
+// Whether light adds up by its energy, as it does in nature, and shines brighter than white.
+override LINEAR_LIGHT: bool;
+
+// Colours are kept as the display shows them, which is their energy to the power of 1 / DISPLAY_GAMMA. Multiplying
+// two such colours multiplies their energies too, so that only sums have to be made of the energy itself.
+const DISPLAY_GAMMA: f32 = 2.2;
+// How fast a surface gets darker as it turns away from a light. 1 is right in nature, and the DISPLAY_GAMMA gives what
+// the game was made for. In between, planets keep their soft edge between day and night, and ships do not look flat.
+const TURNING_CONTRAST: f32 = 1.5;
+// Light on a surface is kept as it is up to LIGHT_KNEE, and gets no brighter than LIGHT_LIMIT. Some lamps are many
+// times brighter than white, made at a time when that was as good as white.
+const LIGHT_KNEE: f32 = 0.8;
+const LIGHT_LIMIT: f32 = 1.25;
+// Far beyond what the texture stages can make of light at its limit.
+const BRIGHTEST: f32 = 64.0;
 
 @group(2) @binding(0) var<storage, read> listed_lights: array<ListedLight>;
 // The first entry and the number of entries of every cell, and last of the lights that reach all cells.
@@ -76,6 +91,29 @@ fn scene_vertex_main(input: VertexInput) -> SceneVertex {
         vertex.texture0, vertex.texture1, vertex.texture2, vertex.texture3,
         vertex.texture4, vertex.texture5, vertex.texture6, vertex.texture7,
         vertex.fog, position, vec4<f32>(direction, select(size, 1.0, normalized)));
+}
+
+fn energy_of(colour: vec3<f32>) -> vec3<f32> {
+    if (!LINEAR_LIGHT) {
+        return colour;
+    }
+    return pow(max(colour, vec3<f32>(0.0)), vec3<f32>(DISPLAY_GAMMA));
+}
+
+fn colour_of(energy: vec3<f32>) -> vec3<f32> {
+    if (!LINEAR_LIGHT) {
+        return energy;
+    }
+    return pow(energy, vec3<f32>(1.0 / DISPLAY_GAMMA));
+}
+
+fn limited_light(colour: vec3<f32>) -> vec3<f32> {
+    if (!LINEAR_LIGHT) {
+        return saturate3(colour);
+    }
+    let room = LIGHT_LIMIT - LIGHT_KNEE;
+    let over = max(colour - LIGHT_KNEE, vec3<f32>(0.0));
+    return min(colour, vec3<f32>(LIGHT_KNEE)) + room * (1.0 - exp(-over / room));
 }
 
 // What is left at a distance of a light that stops at its range. Many are still bright there, so that they fade out
@@ -132,13 +170,14 @@ fn add_light(sum: ptr<function, Light>, light: LightData, curve: u32, position: 
             reaching *= curve_value(curve, distance / range);
         }
     }
-    (*sum).ambient += light.ambient.rgb * reaching;
-    let lambert = dot(normal, to_light);
-    if (lambert > 0.0) {
-        (*sum).diffuse += light.diffuse.rgb * lambert * reaching;
+    (*sum).ambient += energy_of(light.ambient.rgb * reaching);
+    let facing = dot(normal, to_light);
+    if (facing > 0.0) {
+        let share = select(facing, pow(facing, TURNING_CONTRAST), LINEAR_LIGHT);
+        (*sum).diffuse += energy_of(light.diffuse.rgb * reaching) * share;
         let highlight = dot(normal, normalize(to_light + eye));
         if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u && highlight > 0.0) {
-            (*sum).specular += light.specular.rgb * pow(highlight, lighting.material_power) * reaching;
+            (*sum).specular += energy_of(light.specular.rgb * reaching) * pow(highlight, lighting.material_power);
         }
     }
 }
@@ -194,9 +233,13 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     let emissive = material_color((sources >> 6u) & 3u, lighting.material_emissive, input.diffuse, input.specular, fvf);
 
     var lit = input;
-    lit.diffuse = saturate4(vec4<f32>(
-        emissive.rgb + ambient.rgb * (lighting.global_ambient.rgb + light.ambient) + diffuse.rgb * light.diffuse,
-        diffuse.a));
-    lit.specular = saturate4(vec4<f32>(specular.rgb * light.specular, specular.a));
+    lit.diffuse = vec4<f32>(limited_light(colour_of(
+        energy_of(emissive.rgb)
+            + energy_of(ambient.rgb) * (energy_of(lighting.global_ambient.rgb) + light.ambient)
+            + energy_of(diffuse.rgb) * light.diffuse)), saturate1(diffuse.a));
+    lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
+    if (LINEAR_LIGHT) {
+        brightest = BRIGHTEST;
+    }
     return textured_pixel(lit);
 }

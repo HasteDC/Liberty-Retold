@@ -211,6 +211,9 @@ struct PixelInput {
     @location(10) fog: vec2<f32>,
 };
 
+// The brightest colour a texture stage can give. Lights of a scene shine brighter than white.
+var<private> brightest: f32 = 1.0;
+
 fn saturate1(value: f32) -> f32 {
     return clamp(value, 0.0, 1.0);
 }
@@ -221,6 +224,10 @@ fn saturate3(value: vec3<f32>) -> vec3<f32> {
 
 fn saturate4(value: vec4<f32>) -> vec4<f32> {
     return clamp(value, vec4<f32>(0.0), vec4<f32>(1.0));
+}
+
+fn limited(color: vec4<f32>) -> vec4<f32> {
+    return clamp(color, vec4<f32>(0.0), vec4<f32>(vec3<f32>(brightest), 1.0));
 }
 
 fn lerp3(low: vec3<f32>, high: vec3<f32>, amount: f32) -> vec3<f32> {
@@ -433,7 +440,7 @@ fn argument(value_argument: u32, current: vec4<f32>, diffuse: vec4<f32>, specula
         default: { value = vec4<f32>(1.0, 1.0, 1.0, 1.0); }
     }
     if ((value_argument & ARGUMENT_COMPLEMENT) != 0u) {
-        value = 1.0 - value;
+        value = max(1.0 - value, vec4<f32>(0.0));
     }
     if ((value_argument & ARGUMENT_ALPHAREPLICATE) != 0u) {
         value = value.aaaa;
@@ -557,7 +564,7 @@ fn textured_pixel(input: PixelInput) -> vec4<f32> {
                 argument(data.alpha_argument2, current, diffuse, specular, texel, temp),
                 current, diffuse, texel).a;
         }
-        let result = saturate4(vec4<f32>(color_result.rgb, alpha_result));
+        let result = limited(vec4<f32>(color_result.rgb, alpha_result));
         if (data.result_argument == ARGUMENT_TEMP) {
             temp = result;
         } else {
@@ -567,7 +574,7 @@ fn textured_pixel(input: PixelInput) -> vec4<f32> {
 
     var color = current;
     if (pixel.specular_enable != 0u) {
-        color = vec4<f32>(saturate3(color.rgb + specular.rgb), color.a);
+        color = limited(vec4<f32>(color.rgb + specular.rgb, color.a));
     }
     if (pixel.alpha_test != 0u && !alpha_passes(pixel.alpha_function, u32(round(color.a * 255.0)), pixel.alpha_reference & 0xFFu)) {
         discard;

@@ -68,7 +68,7 @@ impl WorldImage {
         };
         let color = target("world", format, wgpu::TextureUsages::TEXTURE_BINDING);
         let depth = target("world depth", DEPTH_FORMAT, wgpu::TextureUsages::empty());
-        let (pipeline, group) = Self::frame_pass(context, &color, anti_aliasing);
+        let (pipeline, group) = Self::frame_pass(context, &color, format, anti_aliasing);
         Some(WorldImage {
             color,
             depth,
@@ -83,6 +83,7 @@ impl WorldImage {
     fn frame_pass(
         context: &GpuContext,
         color: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
         anti_aliasing: AntiAliasing,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroup) {
         let device = &context.device;
@@ -104,11 +105,15 @@ impl WorldImage {
             label: Some("World"),
             source: wgpu::ShaderSource::Wgsl(ShaderCode::load("World").into()),
         });
-        let scale = [("world_scale", anti_aliasing.scale() as f64)];
+        let tone_curve = GraphicsSettings::linear_light() && format == HIGH_RANGE_FORMAT;
+        let constants = [
+            ("world_scale", anti_aliasing.scale() as f64),
+            ("tone_curve", tone_curve as u32 as f64),
+        ];
         let (entry_point, constants): (&str, &[(&str, f64)]) = if multisampled {
-            ("world_samples_pixel_main", &[])
+            ("world_samples_pixel_main", &constants[1..])
         } else {
-            ("world_pixel_main", &scale)
+            ("world_pixel_main", &constants)
         };
         let pipeline = GraphicsDevice::screen_pipeline(
             device,
