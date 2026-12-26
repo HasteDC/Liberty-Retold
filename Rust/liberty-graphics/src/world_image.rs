@@ -11,6 +11,8 @@ the frame's own, but light brighter than white is kept until the image is brough
 pub(crate) struct WorldImage {
     pub color: wgpu::TextureView,
     pub depth: wgpu::TextureView,
+    /** Where the samples of each pixel are brought together, if shaders cannot read them one by one. */
+    pub resolved: Option<wgpu::TextureView>,
     pub format: wgpu::TextureFormat,
     pub size: [u32; 2],
     pub anti_aliasing: AntiAliasing,
@@ -33,11 +35,20 @@ impl WorldImage {
         } else {
             &[COLOR_FORMAT]
         };
+        let mut needed = wgpu::TextureFormatFeatureFlags::BLENDABLE;
+        if Self::is_resolved(context, anti_aliasing) {
+            needed |= wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE;
+        }
         formats.iter().copied().find(|format| {
             let flags = context.format_flags(*format);
-            flags.contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
-                && flags.sample_count_supported(anti_aliasing.samples())
+            flags.contains(needed) && flags.sample_count_supported(anti_aliasing.samples())
         })
+    }
+
+    /** Whether the samples of a pixel have to be brought together before shaders can read it. wgpu cannot bind an image
+    with several samples in OpenGL. */
+    fn is_resolved(context: &GpuContext, anti_aliasing: AntiAliasing) -> bool {
+        anti_aliasing.samples() > 1 && context.adapter.get_info().backend == wgpu::Backend::Gl
     }
 
     /** Makes the image for a frame of this size. */
@@ -51,7 +62,7 @@ impl WorldImage {
         let format = Self::format_for(context, anti_aliasing, lighting)?;
         let scale = anti_aliasing.scale();
         let size = [width * scale, height * scale];
-        let target = |label, format, usage| {
+        let target = |label, format, samples, usage| {
             context
                 .device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -62,7 +73,7 @@ impl WorldImage {
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
-                    sample_count: anti_aliasing.samples(),
+                    sample_count: samples,
                     dimension: wgpu::TextureDimension::D2,
                     format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
@@ -70,23 +81,28 @@ impl WorldImage {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
-        let color = target("world", format, wgpu::TextureUsages::TEXTURE_BINDING);
-        let depth = target("world depth", DEPTH_FORMAT, wgpu::TextureUsages::empty());
+        let samples = anti_aliasing.samples();
+        let drawn = wgpu::TextureUsages::empty();
+        let read = wgpu::TextureUsages::TEXTURE_BINDING;
+        let (color, resolved) = if Self::is_resolved(context, anti_aliasing) {
+            let resolved = target("resolved world", format, 1, read);
+            (target("world", format, samples, drawn), Some(resolved))
+        } else {
+            (target("world", format, samples, read), None)
+        };
+        let depth = target("world depth", DEPTH_FORMAT, samples, drawn);
+        // What the frame is made of, and how many samples its pixels have.
+        let (seen, seen_samples) = match &resolved {
+            Some(resolved) => (resolved, AntiAliasing::Off),
+            None => (&color, anti_aliasing),
+        };
         let tone_curve = format == HIGH_RANGE_FORMAT;
-        let multisampled = anti_aliasing.samples() > 1;
-        let bloom = Bloom::new(
-            context,
-            &color,
-            multisampled,
-            scale,
-            [width, height],
-            tone_curve,
-        );
-        let (pipeline, group) =
-            Self::frame_pass(context, &color, &bloom, tone_curve, anti_aliasing);
+        let bloom = Bloom::new(context, seen, seen_samples, [width, height], tone_curve);
+        let (pipeline, group) = Self::frame_pass(context, seen, &bloom, tone_curve, seen_samples);
         Some(WorldImage {
             color,
             depth,
+            resolved,
             format,
             size,
             anti_aliasing,

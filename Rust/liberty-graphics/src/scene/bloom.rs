@@ -1,3 +1,4 @@
+use crate::AntiAliasing;
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder};
 use crate::shaders::ShaderCode;
@@ -28,15 +29,14 @@ impl Bloom {
     pub fn new(
         context: &GpuContext,
         world: &wgpu::TextureView,
-        multisampled: bool,
-        scale: u32,
+        anti_aliasing: AntiAliasing,
         frame: [u32; 2],
         used: bool,
     ) -> Self {
         (used && GraphicsSettings::bloom() && context.computes())
             .then(|| {
                 context.attempt("bloom", || {
-                    Self::build(context, world, multisampled, scale, frame)
+                    Self::build(context, world, anti_aliasing, frame)
                 })
             })
             .flatten()
@@ -86,8 +86,7 @@ impl Bloom {
     fn build(
         context: &GpuContext,
         world: &wgpu::TextureView,
-        multisampled: bool,
-        scale: u32,
+        anti_aliasing: AntiAliasing,
         frame: [u32; 2],
     ) -> Self {
         let device = &context.device;
@@ -143,10 +142,13 @@ impl Bloom {
             resource: wgpu::BindingResource::Sampler(&sampler),
         };
 
-        let first = if multisampled {
+        let first = if anti_aliasing.samples() > 1 {
             pipeline("first_samples_main", &[])
         } else {
-            pipeline("first_main", &[("world_scale", scale as f64)])
+            pipeline(
+                "first_main",
+                &[("world_scale", anti_aliasing.scale() as f64)],
+            )
         };
         let shrink = pipeline("down_main", &[]);
         let keep = pipeline("bright_main", &[("STRENGTH", STRENGTH / steps as f64)]);

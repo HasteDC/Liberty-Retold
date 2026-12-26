@@ -570,6 +570,9 @@ impl GraphicsDevice {
                 ..Viewport::default()
             };
             let mut recorder = self.recorder.borrow_mut();
+            if let Some(resolved) = &world.resolved {
+                recorder.resolve(&world.color, resolved);
+            }
             world.bloom.spread(&mut recorder);
             recorder.present(target, &world.pipeline, &world.group, &viewport);
         }

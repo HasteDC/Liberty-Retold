@@ -558,6 +558,25 @@ impl Recorder {
         self.recorded = true;
     }
 
+    pub fn resolve(&mut self, source: &wgpu::TextureView, target: &wgpu::TextureView) {
+        self.end_pass();
+        self.encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("resolve"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: source,
+                    depth_slice: None,
+                    resolve_target: Some(target),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        self.recorded = true;
+    }
+
     pub fn submit(&mut self) {
         self.end_pass();
         let queue = self.context.queue.clone();
