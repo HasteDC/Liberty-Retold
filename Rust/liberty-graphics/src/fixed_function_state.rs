@@ -7,6 +7,7 @@ use crate::fixed_function::{
     RasterizerKey, SamplerKey, StageConstants, TextureGroupKey, TransformConstants, WorldTransform,
 };
 use crate::graphics_device::GraphicsDevice;
+use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawCall, Viewport};
 use crate::state_tables::StateTables;
 use crate::{
@@ -68,6 +69,8 @@ pub(crate) struct FixedFunctionState {
     bound_samplers: [Option<(u64, wgpu::Sampler)>; STAGE_COUNT],
     texture_group: Option<TextureGroupKey>,
     light_selection: Option<LightSelection>,
+    /** How much of its lights the current draw reflects. */
+    gloss: u8,
 }
 
 impl FixedFunctionState {
@@ -102,6 +105,7 @@ impl FixedFunctionState {
             bound_samplers: std::array::from_fn(|_| None),
             texture_group: None,
             light_selection: None,
+            gloss: 0,
         }
     }
 
@@ -322,6 +326,22 @@ impl FixedFunctionState {
         }
     }
 
+    /** Only the first pass of a material reflects lights, or its highlights would be drawn once for every pass. */
+    fn choose_gloss(&mut self) {
+        let first_pass = self.render.z_write_enable && !self.render.alpha_blend_enable;
+        let gloss = self
+            .light_selection
+            .filter(|_| first_pass && GraphicsSettings::highlights())
+            .map_or(0, |selection| selection.gloss);
+        let gloss = if self.material.rough {
+            gloss.min(LightSelection::STONE)
+        } else {
+            gloss
+        };
+        self.lighting_dirty |= gloss != self.gloss;
+        self.gloss = gloss;
+    }
+
     fn prepare_listed_lights(&mut self, device: &GraphicsDevice) {
         let (projection, view) = (self.projection, self.view);
         let selected = self.light_selection.is_some();
@@ -357,6 +377,7 @@ impl FixedFunctionState {
             && (vertex_format & VertexFormat::PositionKindMask) != VertexFormat::XyzRhw;
         if self.output.pixel_lighting {
             self.prepare_listed_lights(device);
+            self.choose_gloss();
         }
         if self.transforms_dirty {
             self.write_transforms();
@@ -588,6 +609,7 @@ impl FixedFunctionState {
                     0
                 }
                 | (selection.group as u32) << LightingConstants::GROUP_SHIFT
+                | (self.gloss as u32) << LightingConstants::GLOSS_SHIFT
         });
         constants.material_sources = (self.render.diffuse_material_source.0 & 3)
             | (self.render.ambient_material_source.0 & 3) << 2

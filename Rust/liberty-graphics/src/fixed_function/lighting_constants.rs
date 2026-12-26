@@ -34,4 +34,6 @@ impl LightingConstants {
     pub const EFFECTS: u32 = 64;
 
     pub const GROUP_SHIFT: u32 = 8;
+
+    pub const GLOSS_SHIFT: u32 = 16;
 }

@@ -31,6 +31,15 @@ struct Light {
     ambient: vec3<f32>,
     diffuse: vec3<f32>,
     specular: vec3<f32>,
+    // The highlights of materials that reflect the lights, which the game did not have.
+    highlight: vec3<f32>,
+};
+
+// How the surface at this pixel reflects lights.
+struct Gloss {
+    // The share of the light it reflects when looked at straight, 0 if it reflects none.
+    colour: vec3<f32>,
+    roughness: f32,
 };
 
 // A light of the whole scene, whose colours are energy already. The grid divides the view into cells, each with the lights that reach it.
@@ -47,6 +56,8 @@ struct ListedLight {
 const LIGHTING_LISTED: u32 = 32u;
 const LIGHTING_EFFECTS: u32 = 64u;
 const LIGHTING_GROUP_SHIFT: u32 = 8u;
+// How much of its lights the draw reflects, from 0 to 255.
+const LIGHTING_GLOSS_SHIFT: u32 = 16u;
 
 override GRID_COLUMNS: u32;
 override GRID_ROWS: u32;
@@ -73,6 +84,15 @@ const LAMP_SHARE: f32 = 1.4;
 // times brighter than white, made at a time when that was as good as white.
 const LIGHT_KNEE: f32 = 0.8;
 const LIGHT_LIMIT: f32 = 1.6;
+// How rough grimy and clean metal is. The textures of the game do not say where a surface is polished, but what is
+// painted darkest on a hull is its joints, its soot and its rust, and what is bright is its plating.
+const GRIMY: f32 = 0.65;
+const POLISHED: f32 = 0.42;
+const GRIME_COLOUR: f32 = 0.1;
+const PLATING_COLOUR: f32 = 0.55;
+// The share of the light that polished metal of a white texture reflects.
+const REFLECTED: f32 = 0.16;
+const HIGHLIGHT_LIMIT: f32 = 2.0;
 // Far beyond what the texture stages can make of light at its limit.
 const BRIGHTEST: f32 = 64.0;
 
@@ -140,6 +160,30 @@ fn attenuation_at(light: LightData, distance: f32) -> f32 {
     return select(1.0, 1.0 / divisor, divisor > 0.0);
 }
 
+// Bright plates are smoother than dark joints, and metal is smoother than stone. Where the surface bends within a pixel, its highlight is spread as
+// much as the pixel sees of it, or it would flicker.
+fn gloss_at(normal: vec3<f32>) -> Gloss {
+    let strength = f32((lighting.lighting_flags >> LIGHTING_GLOSS_SHIFT) & 255u) / 255.0;
+    let painted = select(vec3<f32>(0.5), texels[0].rgb, pixel.stages[0].texture_kind == TEXTURE_2D);
+    let plating = smoothstep(GRIME_COLOUR, PLATING_COLOUR, dot(painted, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let along_x = dpdx(normal);
+    let along_y = dpdy(normal);
+    let bend = min(dot(along_x, along_x) + dot(along_y, along_y), 0.2);
+    let roughness = mix(GRIMY, POLISHED, plating * strength);
+    return Gloss(painted * REFLECTED * plating * strength, sqrt(sqrt(min(pow(roughness, 4.0) + bend, 1.0))));
+}
+
+// The share of a light that a surface reflects towards the eye: the GGX distribution of its facets, with the usual
+// approximation of how much they cover each other.
+fn reflected_share(gloss: Gloss, normal: vec3<f32>, to_light: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
+    let between = normalize(to_light + to_eye);
+    let facing = max(dot(normal, between), 0.0);
+    let along = max(dot(to_light, between), 0.0);
+    let spread = pow(gloss.roughness, 4.0);
+    let divisor = facing * facing * (spread - 1.0) + 1.0;
+    return gloss.colour * spread / (divisor * divisor * max(along * along, 0.1) * (4.0 * gloss.roughness + 2.0));
+}
+
 fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
     let rho = dot(-light.direction.xyz, to_light);
     if (rho <= light.spot.y) {
@@ -152,7 +196,7 @@ fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
 }
 
 // Adds a light, whose colours are given as energy. One with a curve shines from its position, even if it is directional.
-fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>) {
+fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>, gloss: Gloss) {
     let kind = u32(light.position.w);
     let shines_around = any(energy.ambient > vec3<f32>(0.0));
     var to_light = -light.direction.xyz;
@@ -188,6 +232,9 @@ fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: 
     if (facing > 0.0) {
         let share = select(facing, pow(facing, TURNING_CONTRAST), LINEAR_LIGHT);
         (*sum).diffuse += energy.diffuse * reaching * share;
+        if (any(gloss.colour > vec3<f32>(0.0))) {
+            (*sum).highlight += energy.diffuse * reaching * facing * reflected_share(gloss, normal, to_light, -normalize(position));
+        }
         if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u) {
             let highlight = max(dot(normal, normalize(to_light + eye)), 0.0);
             (*sum).specular += energy.specular * reaching * pow(highlight, lighting.material_power);
@@ -206,9 +253,9 @@ fn grid_cell(position: vec3<f32>) -> u32 {
     return (slice * GRID_ROWS + cell.y) * GRID_COLUMNS + cell.x;
 }
 
-fn add_cell(sum: ptr<function, Light>, cell: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>) {
+fn add_cell(sum: ptr<function, Light>, cell: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>, gloss: Gloss) {
     let effects = (lighting.lighting_flags & LIGHTING_EFFECTS) != 0u;
-    let group = lighting.lighting_flags >> LIGHTING_GROUP_SHIFT;
+    let group = (lighting.lighting_flags >> LIGHTING_GROUP_SHIFT) & 255u;
     let first = grid_cells[cell].x;
     let end = first + grid_cells[cell].y;
     for (var entry = first; entry < end; entry++) {
@@ -216,23 +263,23 @@ fn add_cell(sum: ptr<function, Light>, cell: u32, position: vec3<f32>, normal: v
         let lit = listed_lights[index].group;
         if ((lit == group || lit == EVERY_GROUP) && (effects || listed_lights[index].from_effect == 0u)) {
             let light = listed_lights[index].light;
-            let energy = Light(light.ambient.rgb, light.diffuse.rgb, light.specular.rgb);
-            add_light(sum, light, energy, listed_lights[index].curve, position, normal, eye);
+            let energy = Light(light.ambient.rgb, light.diffuse.rgb, light.specular.rgb, vec3<f32>(0.0));
+            add_light(sum, light, energy, listed_lights[index].curve, position, normal, eye, gloss);
         }
     }
 }
 
-fn light_at(position: vec3<f32>, normal: vec3<f32>) -> Light {
+fn light_at(position: vec3<f32>, normal: vec3<f32>, gloss: Gloss) -> Light {
     let eye = select(vec3<f32>(0.0, 0.0, -1.0), -normalize(position), (lighting.lighting_flags & LIGHTING_LOCAL_VIEWER) != 0u);
-    var sum = Light(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+    var sum = Light(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     for (var index = 0u; index < lighting.light_count; index++) {
         let light = lighting.lights[index];
-        let energy = Light(energy_of(light.ambient.rgb), energy_of(light.diffuse.rgb), energy_of(light.specular.rgb));
-        add_light(&sum, light, energy, 0u, position, normal, eye);
+        let energy = Light(energy_of(light.ambient.rgb), energy_of(light.diffuse.rgb), energy_of(light.specular.rgb), vec3<f32>(0.0));
+        add_light(&sum, light, energy, 0u, position, normal, eye, gloss);
     }
     if ((lighting.lighting_flags & LIGHTING_LISTED) != 0u) {
-        add_cell(&sum, GRID_COLUMNS * GRID_ROWS * GRID_SLICES, position, normal, eye);
-        add_cell(&sum, grid_cell(position), position, normal, eye);
+        add_cell(&sum, GRID_COLUMNS * GRID_ROWS * GRID_SLICES, position, normal, eye, gloss);
+        add_cell(&sum, grid_cell(position), position, normal, eye, gloss);
     }
     return sum;
 }
@@ -241,7 +288,9 @@ fn light_at(position: vec3<f32>, normal: vec3<f32>) -> Light {
 fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f32> {
     let size = length(surface.normal.xyz);
     let normal = select(vec3<f32>(0.0), surface.normal.xyz / size, size > 0.0) * surface.normal.w;
-    let light = light_at(surface.view_position, normal);
+    sample_textures(input);
+    let gloss = gloss_at(normal);
+    let light = light_at(surface.view_position, normal, gloss);
 
     let sources = lighting.material_sources;
     let fvf = draw.vertex_format;
@@ -261,5 +310,10 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     let energy = energy_of(emissive.rgb) + energy_of(ambient.rgb) * ambient_light + energy_of(diffuse.rgb) * lamp_light;
     lit.diffuse = vec4<f32>(limited_light(colour_of(energy)), saturate1(diffuse.a));
     lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
-    return textured_pixel(lit);
+    var colour = textured_pixel(lit);
+    if (any(light.highlight > vec3<f32>(0.0))) {
+        let highlight = min(light.highlight * LAMP_SHARE, vec3<f32>(HIGHLIGHT_LIMIT));
+        colour = vec4<f32>(colour_of(energy_of(colour.rgb) + highlight), colour.a);
+    }
+    return finished_pixel(colour, lit);
 }

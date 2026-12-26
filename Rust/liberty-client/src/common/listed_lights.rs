@@ -7,6 +7,7 @@ use crate::common::Graph;
 use crate::common::GraphRange;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
+use liberty_game::common::ObjectType;
 use liberty_graphics::{LightSelection, ListedLight};
 use liberty_platform::LightType;
 use liberty_rendering::alchemy::FxGlow;
@@ -47,11 +48,21 @@ impl ListedLights {
     }
 
     /** Has the listed lights of a group, and no others, shine on what is drawn next. */
-    pub fn select(group: u8, effects: bool) {
+    pub fn select(selection: LightSelection) {
         EngineLightBase::disable_all();
         RenderHost::pipeline()
             .borrow_mut()
-            .select_listed_lights(Some(LightSelection { group, effects }));
+            .select_listed_lights(Some(selection));
+    }
+
+    /** How much of its lights an object in space reflects. */
+    pub fn gloss_of(r#type: ObjectType) -> u8 {
+        match r#type {
+            ObjectType::Moon | ObjectType::Planet | ObjectType::Sun => LightSelection::DULL,
+            ObjectType::BlackHole | ObjectType::JumpHole => LightSelection::DULL,
+            ObjectType::Asteroid => LightSelection::STONE,
+            _ => LightSelection::METAL,
+        }
     }
 
     fn listed(

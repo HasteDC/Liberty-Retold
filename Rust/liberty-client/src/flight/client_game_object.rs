@@ -10,6 +10,7 @@ use crate::common::ArchetypeClientSoundArchetype;
 use crate::common::DisplayManager;
 use crate::common::EffectArchetype;
 use crate::common::InstanceLods;
+use crate::common::ListedLights;
 use crate::common::LodRanges;
 use crate::common::SoundSource;
 use crate::common::SoundSource3DBase;
@@ -715,6 +716,7 @@ pub fn client_game_object_set_lights<This: ClientGameObject + ?Sized>(
         zone.as_ref(),
         base.zone_immersion.get(),
         all_light_kinds,
+        ListedLights::gloss_of(r#type),
     );
 }
 

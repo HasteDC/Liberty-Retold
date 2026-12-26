@@ -390,6 +390,7 @@ mod tool {
                 specular: Vec4::new(1.0, 1.0, 1.0, 1.0),
                 emissive: Vec4::new(0.02, 0.02, 0.05, 1.0),
                 power: 24.0,
+                rough: false,
             };
             self.pipeline.borrow_mut().set_material(&material);
         }
@@ -1013,6 +1014,7 @@ mod tool {
                             .select_listed_lights(Some(LightSelection {
                                 group: (index % 2) as u8,
                                 effects: index % 3 != 0,
+                                ..LightSelection::default()
                             }));
                         self.draw("sphere", PrimitiveType::TriangleList);
                     }

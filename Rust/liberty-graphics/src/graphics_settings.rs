@@ -40,6 +40,11 @@ impl GraphicsSettings {
         Self::number("Bloom", 1) != 0
     }
 
+    /** Whether metal reflects its lights as highlights. */
+    pub fn highlights() -> bool {
+        Self::linear_light() && Self::number("Highlights", 1) != 0
+    }
+
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

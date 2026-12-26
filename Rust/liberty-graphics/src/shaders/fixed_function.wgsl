@@ -520,13 +520,17 @@ fn stage_texel(stage: u32, data: StageData, value: vec4<f32>, plane: texture_2d<
     return pixel.no_texture;
 }
 
+// What the textures of all stages show at this pixel.
+var<private> texels: array<vec4<f32>, 8>;
+
 @fragment
 fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
-    return textured_pixel(input);
+    sample_textures(input);
+    return finished_pixel(textured_pixel(input), input);
 }
 
-fn textured_pixel(input: PixelInput) -> vec4<f32> {
-    var texels = array<vec4<f32>, 8>(
+fn sample_textures(input: PixelInput) {
+    texels = array<vec4<f32>, 8>(
         stage_texel(0u, pixel.stages[0], input.texture0, texture2d0, textureCube0, sampler0),
         stage_texel(1u, pixel.stages[1], input.texture1, texture2d1, textureCube1, sampler1),
         stage_texel(2u, pixel.stages[2], input.texture2, texture2d2, textureCube2, sampler2),
@@ -535,7 +539,10 @@ fn textured_pixel(input: PixelInput) -> vec4<f32> {
         stage_texel(5u, pixel.stages[5], input.texture5, texture2d5, textureCube5, sampler5),
         stage_texel(6u, pixel.stages[6], input.texture6, texture2d6, textureCube6, sampler6),
         stage_texel(7u, pixel.stages[7], input.texture7, texture2d7, textureCube7, sampler7));
+}
 
+// The colour the texture stages make of the light and the textures.
+fn textured_pixel(input: PixelInput) -> vec4<f32> {
     let diffuse = input.diffuse;
     let specular = input.specular;
     var current = diffuse;
@@ -572,9 +579,13 @@ fn textured_pixel(input: PixelInput) -> vec4<f32> {
         }
     }
 
-    var color = current;
+    return current;
+}
+
+fn finished_pixel(textured: vec4<f32>, input: PixelInput) -> vec4<f32> {
+    var color = textured;
     if (pixel.specular_enable != 0u) {
-        color = limited(vec4<f32>(color.rgb + specular.rgb, color.a));
+        color = limited(vec4<f32>(color.rgb + input.specular.rgb, color.a));
     }
     if (pixel.alpha_test != 0u && !alpha_passes(pixel.alpha_function, u32(round(color.a * 255.0)), pixel.alpha_reference & 0xFFu)) {
         discard;

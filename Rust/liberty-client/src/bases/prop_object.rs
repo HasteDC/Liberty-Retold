@@ -10,6 +10,7 @@ use crate::bases::support_object_delete;
 use crate::common::ArchetypeClientLight;
 use crate::common::ArchetypeClientMaterialLibraryFile;
 use crate::common::ArchetypeClientRoot;
+use crate::common::ListedLights;
 use crate::common::ModelLoader;
 use crate::flight::ModelAnimations;
 use liberty_engine::cameras::IRenderCamera;
@@ -31,6 +32,7 @@ use liberty_game::common::PetalDatabase;
 use liberty_game::common::PetalInterfaceDatabasePetalRecord;
 use liberty_game::common::RtcSlider;
 use liberty_game::common::archetype_as_attached_equipment;
+use liberty_graphics::LightSelection;
 use liberty_platform::Log;
 use liberty_platform::eq_ignore_case;
 use std::any::Any;
@@ -44,6 +46,7 @@ pub struct PropObject {
     pub base: SupportObjectBase,
     pub instance: RefCell<Option<Rc<EngineInstance>>>,
     pub category: Cell<PetalCategory>,
+    pub gloss: Cell<u8>,
     pub name: RefCell<Option<String>>,
     pub connected: Cell<bool>,
     pub room_set: Cell<bool>,
@@ -75,6 +78,7 @@ impl PropObject {
             base: SupportObjectBase::new(room.cloned()),
             instance: RefCell::new(None),
             category: Cell::new(PetalCategory::default()),
+            gloss: Cell::new(LightSelection::FURNISHING),
             name: RefCell::new(Some(String::new())),
             connected: Cell::new(false),
             room_set: Cell::new(false),
@@ -114,6 +118,11 @@ impl PropObject {
             ));
             return;
         };
+        self.gloss.set(match self.category.get() {
+            PetalCategory::Asteroid => LightSelection::STONE,
+            _ => ListedLights::gloss_of(archetype.archetype_root_base().r#type.get()),
+        });
+
         let root = archetype.require_client_object::<dyn ArchetypeClientRoot>();
         let root_base = root.archetype_client_root_base();
         self.base
@@ -366,6 +375,9 @@ impl SupportObject for PropObject {
     }
     fn support_object_rc(&self) -> Rc<dyn SupportObject> {
         self.rc()
+    }
+    fn gloss(&self) -> u8 {
+        self.gloss.get()
     }
     fn update(&self, elapsed: f64) {
         let instance = self.instance.borrow().clone();

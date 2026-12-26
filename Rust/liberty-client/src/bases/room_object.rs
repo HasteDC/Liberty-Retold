@@ -791,6 +791,7 @@ impl RoomObject {
                 self.active_light_count.get(),
                 instance.as_ref(),
                 object.support_object_base().light_group.get(),
+                object.gloss(),
                 camera.as_ref(),
             );
         } else {

@@ -18,6 +18,7 @@ use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::scene::DestroyedHandler;
 use liberty_engine::scene::EngineInstance;
 use liberty_files::ini::IniReader;
+use liberty_graphics::LightSelection;
 use liberty_platform::FloatConversion;
 use liberty_platform::LightType;
 use liberty_platform::Log;
@@ -187,6 +188,7 @@ impl GameLightBase {
         position: Vec3,
         radius: f32,
         include_effect_lights: bool,
+        gloss: u8,
     ) {
         let mut ambient: Vec<Option<Rc<dyn EngineLight>>> =
             GAME_LIGHT_AMBIENT.with_borrow(|lights| {
@@ -198,7 +200,11 @@ impl GameLightBase {
             });
         let count = ambient.len() as u32;
         EngineLightBase::update_all(&mut ambient, count, camera, Some(position));
-        ListedLights::select(0, include_effect_lights);
+        ListedLights::select(LightSelection {
+            group: 0,
+            effects: include_effect_lights,
+            gloss,
+        });
     }
     pub fn find_near(
         lights: &mut [Option<Rc<dyn EngineLight>>],

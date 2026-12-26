@@ -11,6 +11,7 @@ use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::scene::EngineInstance;
 use liberty_game::common::Csys;
 use liberty_game::common::OrientationMatrices;
+use liberty_graphics::LightSelection;
 use liberty_platform::LightType;
 use liberty_thorn::D3DLight;
 use std::cell::Cell;
@@ -101,10 +102,15 @@ impl SceneLight {
         count: i32,
         instance: Option<&Rc<EngineInstance>>,
         group: u8,
+        gloss: u8,
         camera: Option<&Rc<dyn IRenderCamera>>,
     ) {
         if ListedLights::are_used() {
-            ListedLights::select(group, true);
+            ListedLights::select(LightSelection {
+                group,
+                effects: true,
+                gloss,
+            });
             return;
         }
         let mut found: Vec<Option<Rc<dyn EngineLight>>> =

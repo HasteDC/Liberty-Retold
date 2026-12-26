@@ -13,6 +13,7 @@ use liberty_engine::scene::EngineInstance;
 use liberty_game::common::ArchetypeRoot;
 use liberty_game::common::Csys;
 use liberty_game::common::ThornRenderType;
+use liberty_graphics::LightSelection;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -101,6 +102,9 @@ impl SupportObject for DealerShipObject {
     }
     fn is_ambient_lit(&self) -> bool {
         false
+    }
+    fn gloss(&self) -> u8 {
+        LightSelection::METAL
     }
     fn update(&self, _elapsed: f64) {
         let instance = self.get_instance();
