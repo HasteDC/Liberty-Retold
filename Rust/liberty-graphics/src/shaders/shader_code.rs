@@ -4,6 +4,7 @@ impl ShaderCode {
     pub fn load(file: &str) -> &'static str {
         match file {
             "Adaptation" => include_str!("adaptation.wgsl"),
+            "Bloom" => include_str!("bloom.wgsl"),
             "FixedFunction" => include_str!("fixed_function.wgsl"),
             "Scene" => concat!(
                 include_str!("fixed_function.wgsl"),

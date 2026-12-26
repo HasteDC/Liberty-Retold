@@ -569,6 +569,7 @@ impl GraphicsDevice {
             };
             let mut recorder = self.recorder.borrow_mut();
             world.adaptation.measure(&mut recorder);
+            world.bloom.spread(&mut recorder);
             recorder.present(target, &world.pipeline, &world.group, &viewport);
         }
         self.bind_targets();

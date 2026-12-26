@@ -1,7 +1,7 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::GpuContext;
-use crate::scene::Adaptation;
+use crate::scene::{Adaptation, Bloom};
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
 
@@ -17,6 +17,7 @@ pub(crate) struct WorldImage {
     pub anti_aliasing: AntiAliasing,
     /** What the tone curve turns around. */
     pub adaptation: Adaptation,
+    pub bloom: Bloom,
     /** Draws the image into the frame, with `group` bound. */
     pub pipeline: wgpu::RenderPipeline,
     pub group: wgpu::BindGroup,
@@ -77,8 +78,22 @@ impl WorldImage {
         let tone_curve = GraphicsSettings::linear_light() && format == HIGH_RANGE_FORMAT;
         let multisampled = anti_aliasing.samples() > 1;
         let adaptation = Adaptation::new(context, &color, multisampled, tone_curve);
-        let (pipeline, group) =
-            Self::frame_pass(context, &color, &adaptation, tone_curve, anti_aliasing);
+        let bloom = Bloom::new(
+            context,
+            &color,
+            multisampled,
+            scale,
+            [width, height],
+            tone_curve,
+        );
+        let (pipeline, group) = Self::frame_pass(
+            context,
+            &color,
+            &adaptation,
+            &bloom,
+            tone_curve,
+            anti_aliasing,
+        );
         Some(WorldImage {
             color,
             depth,
@@ -86,6 +101,7 @@ impl WorldImage {
             size,
             anti_aliasing,
             adaptation,
+            bloom,
             pipeline,
             group,
         })
@@ -95,6 +111,7 @@ impl WorldImage {
         context: &GpuContext,
         color: &wgpu::TextureView,
         adaptation: &Adaptation,
+        bloom: &Bloom,
         tone_curve: bool,
         anti_aliasing: AntiAliasing,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroup) {
@@ -123,7 +140,29 @@ impl WorldImage {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("glow"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("World"),
@@ -161,6 +200,14 @@ impl WorldImage {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: adaptation.brightness.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&bloom.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
         });
