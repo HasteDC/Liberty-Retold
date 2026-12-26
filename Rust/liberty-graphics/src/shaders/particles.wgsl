@@ -373,13 +373,17 @@ fn write_vertex(index: u32, position: vec3<f32>, color: u32, coordinates: vec2<f
     vertices[word + 5u] = bitcast<u32>(coordinates.y);
 }
 
+// Written out, because the compiler of DirectX gives up on arrays here.
 struct Corners {
-    positions: array<vec3<f32>, 4>,
+    first: vec3<f32>,
+    second: vec3<f32>,
+    third: vec3<f32>,
+    fourth: vec3<f32>,
     alpha: f32,
 };
 
 fn nothing() -> Corners {
-    return Corners(array<vec3<f32>, 4>(), 0.0);
+    return Corners(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
 }
 
 fn with_depth(position: vec3<f32>, depth: f32) -> vec3<f32> {
@@ -405,11 +409,11 @@ fn square(draw: Sprites, particle: Particle, age: f32) -> Corners {
         let tail = position - along * (dot(velocity, along) * BLUR_TIME);
         along *= size;
         let across = vec3<f32>(-along.y, along.x, 0.0) * aspect;
-        return Corners(array<vec3<f32>, 4>(
+        return Corners(
             with_depth(position + across + along, position.z),
             with_depth(tail - along + across, position.z),
             with_depth(position + along - across, position.z),
-            with_depth(tail - along - across, position.z)), alpha);
+            with_depth(tail - along - across, position.z), alpha);
     }
     let angle = ramp_number(draw.second, draw.parameter, age);
     let turned = vec2<f32>(cos(angle), sin(angle));
@@ -417,7 +421,7 @@ fn square(draw: Sprites, particle: Particle, age: f32) -> Corners {
     let along = turned * size;
     let first = vec3<f32>(along.y + across.x, along.x - across.y, 0.0);
     let second = vec3<f32>(along.y - across.x, along.x + across.y, 0.0);
-    return Corners(array<vec3<f32>, 4>(position - first, position - second, position + second, position + first), alpha);
+    return Corners(position - first, position - second, position + second, position + first, alpha);
 }
 
 // The third corner is given twice, so that the second half of the sprite is empty.
@@ -436,7 +440,7 @@ fn triangle(draw: Sprites, particle: Particle, age: f32) -> Corners {
     let first = position + vec3<f32>(side.x - center.y, -side.y - center.x, 0.0);
     let second = position + vec3<f32>(-side.x - center.y, side.y - center.x, 0.0);
     let third = position + vec3<f32>(turned.y * radius, turned.x * radius, 0.0);
-    return Corners(array<vec3<f32>, 4>(third, second, first, first), alpha);
+    return Corners(third, second, first, first, alpha);
 }
 
 fn faded(alpha: f32, edge: f32) -> f32 {
@@ -478,7 +482,7 @@ fn streak(draw: Sprites, particle: Particle, age: f32) -> Corners {
         return nothing();
     }
     let side = across * (half_width / across_size);
-    return Corners(array<vec3<f32>, 4>(start + side, start - side, tip + side, tip - side), alpha);
+    return Corners(start + side, start - side, tip + side, tip - side, alpha);
 }
 
 fn flat_sprite(draw: Sprites, slot: u32, particle: Particle, age: f32) -> Corners {
@@ -503,18 +507,20 @@ fn flat_sprite(draw: Sprites, slot: u32, particle: Particle, age: f32) -> Corner
     let sum = (up + across) * half_size;
     let difference = (up - across) * half_size;
     let position = particle.position;
-    return Corners(array<vec3<f32>, 4>(position - difference, position + sum, position - sum, position + difference), alpha);
+    return Corners(position - difference, position + sum, position - sum, position + difference, alpha);
 }
 
 // Takes corners from the space of the particles into that of the camera.
 fn seen(draw: Sprites, corners: Corners) -> Corners {
-    var result = corners;
-    if (corners.alpha != 0.0) {
-        for (var corner = 0u; corner < 4u; corner++) {
-            result.positions[corner] = (draw.to_view * vec4<f32>(corners.positions[corner], 1.0)).xyz;
-        }
+    if (corners.alpha == 0.0) {
+        return corners;
     }
-    return result;
+    return Corners(
+        (draw.to_view * vec4<f32>(corners.first, 1.0)).xyz,
+        (draw.to_view * vec4<f32>(corners.second, 1.0)).xyz,
+        (draw.to_view * vec4<f32>(corners.third, 1.0)).xyz,
+        (draw.to_view * vec4<f32>(corners.fourth, 1.0)).xyz,
+        corners.alpha);
 }
 
 @compute @workgroup_size(64)
@@ -540,22 +546,26 @@ fn sprites_main(@builtin(global_invocation_id) id: vec3<u32>) {
         shown = u32(clamp(i32(position), 0, i32(draw.frames) - 1));
     }
     let frame = frames[draw.first_frame + shown];
-    var coordinates = array<vec2<f32>, 4>(frame.xw, frame.zw, frame.xy, frame.zy);
+    var first = frame.xw;
+    var second = frame.zw;
+    var third = frame.xy;
+    var fourth = frame.zy;
     if (draw.kind == SPRITE_SQUARE && (draw.flags & FLAG_MOTION_BLUR) != 0u) {
-        coordinates[1] = frame.xy;
-        coordinates[2] = frame.zw;
+        second = frame.xy;
+        third = frame.zw;
     }
     if (draw.kind == SPRITE_TRIANGLE) {
         let half = (draw.flags & FLAG_HALF_FRAME) != 0u;
         let size = frame.zw - frame.xy;
-        let last = frame.xy + size;
-        let third = frame.xy + select(vec2<f32>(0.5, 0.0), vec2<f32>(0.0, 1.0), half) * size;
-        let second = frame.xy + select(vec2<f32>(0.0, 1.0), vec2<f32>(0.0, 0.0), half) * size;
-        coordinates = array<vec2<f32>, 4>(third, second, last, last);
+        first = frame.xy + select(vec2<f32>(0.5, 0.0), vec2<f32>(0.0, 1.0), half) * size;
+        second = frame.xy + select(vec2<f32>(0.0, 1.0), vec2<f32>(0.0, 0.0), half) * size;
+        third = frame.zw;
+        fourth = frame.zw;
     }
     let color = ramp_color(draw.color, draw.parameter, age) | (u32(i32(corners.alpha * 255.0)) << 24u);
-    let first = draw.vertex_offset + (range.skipped + id.x) * 4u;
-    for (var corner = 0u; corner < 4u; corner++) {
-        write_vertex(first + corner, corners.positions[corner], color, coordinates[corner]);
-    }
+    let vertex = draw.vertex_offset + (range.skipped + id.x) * 4u;
+    write_vertex(vertex, corners.first, color, first);
+    write_vertex(vertex + 1u, corners.second, color, second);
+    write_vertex(vertex + 2u, corners.third, color, third);
+    write_vertex(vertex + 3u, corners.fourth, color, fourth);
 }

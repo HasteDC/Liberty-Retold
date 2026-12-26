@@ -48,7 +48,7 @@ impl Adaptation {
             0,
             bytemuck::bytes_of(&[Self::USUAL_BRIGHTNESS, 0.0, 0.0, 0.0]),
         );
-        let program = (used && context.computes()).then(|| {
+        let make = || {
             let change = buffer("adaptation change", wgpu::BufferUsages::UNIFORM);
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Adaptation"),
@@ -85,7 +85,10 @@ impl Adaptation {
                 ],
             });
             (pipeline, group, change)
-        });
+        };
+        let program = (used && context.computes())
+            .then(|| context.attempt("adaptation", make))
+            .flatten();
         Self {
             brightness,
             program,

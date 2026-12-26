@@ -3,6 +3,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use liberty_platform::Log;
+
 use crate::graphics_device::COLOR_FORMAT;
 use crate::interop::Viewport;
 use crate::particles::ParticleSystem;
@@ -39,6 +41,25 @@ impl GpuContext {
     pub fn computes(&self) -> bool {
         let flags = self.adapter.get_downlevel_capabilities().flags;
         flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+    }
+
+    /** Makes something the game can do without. None if the device fails to, as when the compiler of its driver gives
+    up on a shader. */
+    pub fn attempt<T>(&self, what: &str, make: impl FnOnce() -> T) -> Option<T> {
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let made = make();
+        let (internal, validation) = (internal.pop(), validation.pop());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(error) = pollster::block_on(async { internal.await.or(validation.await) }) {
+            Log::warning(&format!(
+                "Liberty.Graphics: this device cannot make {what}: {error}"
+            ));
+            return None;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (internal, validation, what);
+        Some(made)
     }
 
     pub fn format_flags(&self, format: wgpu::TextureFormat) -> wgpu::TextureFormatFeatureFlags {

@@ -149,6 +149,10 @@ impl ParticleSystem {
         if capacity == 0 || !GraphicsSettings::gpu_particles() || !Self::supported(context) {
             return None;
         }
+        context.attempt("particles", || Self::build(context, capacity))
+    }
+
+    fn build(context: &Rc<GpuContext>, capacity: u32) -> Self {
         let device = &context.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Particles"),
@@ -202,7 +206,7 @@ impl ParticleSystem {
             ParticleProgram { layout, pipeline }
         };
         let input = |label| InputBuffer::new(context, label, wgpu::BufferUsages::STORAGE);
-        Some(Self {
+        Self {
             plan: ParticlePlan::new(capacity),
             curves: ParticleCurves::default(),
             written_curves: 0,
@@ -233,7 +237,7 @@ impl ParticleSystem {
             ),
             shared_layout,
             context: context.clone(),
-        })
+        }
     }
 
     fn sprite_indices(context: &GpuContext) -> wgpu::Buffer {
