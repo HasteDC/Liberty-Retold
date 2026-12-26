@@ -1,6 +1,7 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::GpuContext;
+use crate::scene::Adaptation;
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
 
@@ -14,6 +15,8 @@ pub(crate) struct WorldImage {
     pub format: wgpu::TextureFormat,
     pub size: [u32; 2],
     pub anti_aliasing: AntiAliasing,
+    /** What the tone curve turns around. */
+    pub adaptation: Adaptation,
     /** Draws the image into the frame, with `group` bound. */
     pub pipeline: wgpu::RenderPipeline,
     pub group: wgpu::BindGroup,
@@ -71,13 +74,18 @@ impl WorldImage {
         };
         let color = target("world", format, wgpu::TextureUsages::TEXTURE_BINDING);
         let depth = target("world depth", DEPTH_FORMAT, wgpu::TextureUsages::empty());
-        let (pipeline, group) = Self::frame_pass(context, &color, format, anti_aliasing);
+        let tone_curve = GraphicsSettings::linear_light() && format == HIGH_RANGE_FORMAT;
+        let multisampled = anti_aliasing.samples() > 1;
+        let adaptation = Adaptation::new(context, &color, multisampled, tone_curve);
+        let (pipeline, group) =
+            Self::frame_pass(context, &color, &adaptation, tone_curve, anti_aliasing);
         Some(WorldImage {
             color,
             depth,
             format,
             size,
             anti_aliasing,
+            adaptation,
             pipeline,
             group,
         })
@@ -86,29 +94,41 @@ impl WorldImage {
     fn frame_pass(
         context: &GpuContext,
         color: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
+        adaptation: &Adaptation,
+        tone_curve: bool,
         anti_aliasing: AntiAliasing,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroup) {
         let device = &context.device;
         let multisampled = anti_aliasing.samples() > 1;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("world"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("World"),
             source: wgpu::ShaderSource::Wgsl(ShaderCode::load("World").into()),
         });
-        let tone_curve = GraphicsSettings::linear_light() && format == HIGH_RANGE_FORMAT;
         let constants = [
             ("world_scale", anti_aliasing.scale() as f64),
             ("tone_curve", tone_curve as u32 as f64),
@@ -133,10 +153,16 @@ impl WorldImage {
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("world"),
             layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(color),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: adaptation.brightness.as_entire_binding(),
+                },
+            ],
         });
         (pipeline, group)
     }

@@ -138,11 +138,7 @@ pub(crate) struct ParticleSystem {
 impl ParticleSystem {
     fn supported(context: &GpuContext) -> bool {
         let limits = context.device.limits();
-        context
-            .adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+        context.computes()
             && limits.max_storage_buffers_per_shader_stage >= BUFFERS
             && limits.max_compute_workgroups_per_dimension as usize * WORKGROUP as usize
                 >= MOST_WORK * 2

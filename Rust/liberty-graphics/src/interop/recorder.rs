@@ -35,6 +35,12 @@ impl GpuContext {
         self.lost.load(Ordering::Relaxed)
     }
 
+    /** Whether the device can run compute shaders. */
+    pub fn computes(&self) -> bool {
+        let flags = self.adapter.get_downlevel_capabilities().flags;
+        flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+    }
+
     pub fn format_flags(&self, format: wgpu::TextureFormat) -> wgpu::TextureFormatFeatureFlags {
         let features = self.device.features();
         if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
@@ -463,6 +469,20 @@ impl Recorder {
         };
         draw(pass);
         self.bound = PassBindings::default();
+    }
+
+    /** Records work for compute shaders, to be done after all that was drawn so far. */
+    pub fn compute(&mut self, label: &'static str, work: impl FnOnce(&mut wgpu::ComputePass<'_>)) {
+        self.end_pass();
+        let mut pass = self
+            .encoder()
+            .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some(label),
+                timestamp_writes: None,
+            });
+        work(&mut pass);
+        drop(pass);
+        self.recorded = true;
     }
 
     pub fn present(

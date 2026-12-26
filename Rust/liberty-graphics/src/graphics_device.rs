@@ -567,9 +567,9 @@ impl GraphicsDevice {
                 max_depth: 1.0,
                 ..Viewport::default()
             };
-            self.recorder
-                .borrow_mut()
-                .present(target, &world.pipeline, &world.group, &viewport);
+            let mut recorder = self.recorder.borrow_mut();
+            world.adaptation.measure(&mut recorder);
+            recorder.present(target, &world.pipeline, &world.group, &viewport);
         }
         self.bind_targets();
         true

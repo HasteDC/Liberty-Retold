@@ -5,16 +5,31 @@
 override world_scale: u32 = 1u;
 override tone_curve: bool = false;
 
+struct Adaptation {
+    // The binary logarithm of the energy of a grey as bright as the world.
+    brightness: f32,
+};
+
+@group(0) @binding(1) var<uniform> adaptation: Adaptation;
+
 const DISPLAY_GAMMA: f32 = 2.2;
-// Colours up to this share of the display's energy are shown as they are. Brighter ones get closer and closer to white,
-// red, green and blue each by itself, as they did when they were cut off there: fire turns yellow, and not pink.
-const TONE_KNEE: f32 = 0.76;
+// What is brighter than the world is on average gets brighter still, and what is darker gets darker, by this power.
+const CONTRAST: f32 = 1.22;
+// The average is taken to lie between these, so that a view of empty space or of snow does not go to extremes.
+const DARKEST_AVERAGE: f32 = 0.005;
+const BRIGHTEST_AVERAGE: f32 = 0.2;
+// Brighter energies than this get closer and closer to white, red, green and blue each by itself, as they did when they
+// were cut off there: fire turns yellow, and not pink.
+const TONE_KNEE: f32 = 0.5;
 
 fn toned(colour: vec3<f32>) -> vec3<f32> {
     let energy = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(DISPLAY_GAMMA));
+    let brightness = max(dot(energy, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-6);
+    let average = clamp(exp2(adaptation.brightness), DARKEST_AVERAGE, BRIGHTEST_AVERAGE);
+    let contrasted = energy * pow(brightness / average, CONTRAST - 1.0);
     let room = 1.0 - TONE_KNEE;
-    let over = max(energy - TONE_KNEE, vec3<f32>(0.0));
-    return pow(min(energy, vec3<f32>(TONE_KNEE)) + room * over / (over + room), vec3<f32>(1.0 / DISPLAY_GAMMA));
+    let over = max(contrasted - TONE_KNEE, vec3<f32>(0.0));
+    return pow(min(contrasted, vec3<f32>(TONE_KNEE)) + room * over / (over + room), vec3<f32>(1.0 / DISPLAY_GAMMA));
 }
 
 // Each sample is brought into the range of the display before they are averaged, so that the edge of something

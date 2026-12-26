@@ -64,10 +64,14 @@ const DISPLAY_GAMMA: f32 = 2.2;
 // How fast a surface gets darker as it turns away from a light. 1 is right in nature, and the DISPLAY_GAMMA gives what
 // the game was made for. In between, planets keep their soft edge between day and night, and ships do not look flat.
 const TURNING_CONTRAST: f32 = 1.5;
+// The game gave everything much light from all sides and little from its lamps and suns, which looks flat. These are
+// the shares of that light which are used, so that shadows get deeper and what faces a light gets brighter.
+const AMBIENT_SHARE: f32 = 0.6;
+const LAMP_SHARE: f32 = 1.4;
 // Light on a surface is kept as it is up to LIGHT_KNEE, and gets no brighter than LIGHT_LIMIT. Some lamps are many
 // times brighter than white, made at a time when that was as good as white.
 const LIGHT_KNEE: f32 = 0.8;
-const LIGHT_LIMIT: f32 = 1.25;
+const LIGHT_LIMIT: f32 = 1.6;
 // Far beyond what the texture stages can make of light at its limit.
 const BRIGHTEST: f32 = 64.0;
 
@@ -233,13 +237,15 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     let emissive = material_color((sources >> 6u) & 3u, lighting.material_emissive, input.diffuse, input.specular, fvf);
 
     var lit = input;
-    lit.diffuse = vec4<f32>(limited_light(colour_of(
-        energy_of(emissive.rgb)
-            + energy_of(ambient.rgb) * (energy_of(lighting.global_ambient.rgb) + light.ambient)
-            + energy_of(diffuse.rgb) * light.diffuse)), saturate1(diffuse.a));
-    lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
+    var ambient_light = energy_of(lighting.global_ambient.rgb) + light.ambient;
+    var lamp_light = light.diffuse;
     if (LINEAR_LIGHT) {
+        ambient_light *= AMBIENT_SHARE;
+        lamp_light *= LAMP_SHARE;
         brightest = BRIGHTEST;
     }
+    let energy = energy_of(emissive.rgb) + energy_of(ambient.rgb) * ambient_light + energy_of(diffuse.rgb) * lamp_light;
+    lit.diffuse = vec4<f32>(limited_light(colour_of(energy)), saturate1(diffuse.a));
+    lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
     return textured_pixel(lit);
 }
