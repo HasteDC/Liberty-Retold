@@ -21,15 +21,15 @@ fn sky_seen(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
 // the more, the flatter the light falls on it.
 const SHADOW_OFFSET: f32 = 1.5;
 const FLAT_SHADOW_OFFSET: f32 = 3.5;
-// How large the sun looks: its radius as a share of its distance. It makes the edge of a shadow the softer, the farther
-// away that is which throws it, so that shadows are sharp where things touch and do not show the corners of their models.
-const SUN_RADIUS: f32 = 0.03;
-// Over how many pixels of a map an edge is softened at least, so that they are not seen, and at most.
-const LEAST_SOFTNESS: f32 = 1.5;
-const MOST_SOFTNESS: f32 = 10.0;
+// How large the sun looks: its radius as a share of its distance. A shadow is dark up to its outline and fades out beyond
+// it, the more gently, the farther away that is which throws it.
+const SUN_RADIUS: f32 = 0.07;
+// How many pixels of a map the outline fades out over at least, so that they are not seen, and at most.
+const LEAST_SOFTNESS: f32 = 4.0;
+const MOST_SOFTNESS: f32 = 16.0;
 // How often a map is read to find what throws a shadow, and how often for its edge.
-const NEAR_LOOKS: i32 = 16;
-const EDGE_LOOKS: i32 = 32;
+const NEAR_LOOKS: i32 = 32;
+const EDGE_LOOKS: i32 = 40;
 // From this share of its radius on, a map passes into the next one, and from this share of the way on that shadows are
 // seen, they fade out.
 const SHADOW_FADE: f32 = 0.9;
@@ -70,7 +70,8 @@ fn sun_reaching_by(index: u32, position: vec3<f32>, normal: vec3<f32>, facing: f
         let beside = spread_place(look, EDGE_LOOKS) * softness / size;
         sum += textureSampleCompareLevel(shadow_maps, shadow_sampler, at + beside, index, depth);
     }
-    return sum / f32(EDGE_LOOKS);
+    // On the outline half of the looks see the sun. What sees less of it is inside, or in a gap too narrow to be seen.
+    return smoothstep(0.5, 1.0, sum / f32(EDGE_LOOKS));
 }
 
 fn sun_reaching(position: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
