@@ -93,6 +93,7 @@ mod single_player_save_route;
 mod single_player_sessions_route;
 #[cfg(feature = "testing")]
 mod solar_fire_route;
+mod space_view_route;
 #[cfg(feature = "testing")]
 mod story_route;
 #[cfg(feature = "testing")]
@@ -213,6 +214,7 @@ pub use single_player_save_route::*;
 pub use single_player_sessions_route::*;
 #[cfg(feature = "testing")]
 pub use solar_fire_route::*;
+pub use space_view_route::*;
 #[cfg(feature = "testing")]
 pub use story_route::*;
 #[cfg(feature = "testing")]
