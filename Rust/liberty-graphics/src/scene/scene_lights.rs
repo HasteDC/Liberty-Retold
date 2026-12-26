@@ -6,7 +6,6 @@ use glam::{Affine3, Mat3, Mat4, Vec3, Vec4, Vec4Swizzles};
 use liberty_platform::LightType;
 
 use crate::fixed_function::LightConstants;
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
 use crate::scene::{LightGrid, LightReach, ListedLight, ShadowConstants, SunShadows, Surroundings};
 
@@ -67,9 +66,6 @@ pub(crate) struct SceneLights {
     built: Option<(Mat4, Mat4)>,
     /** The submission the buffers were written for, and their bind group. */
     written: Option<(u64, u64, wgpu::BindGroup)>,
-    cells: bool,
-    /** Whether the lights add up by their energy. */
-    linear: bool,
 }
 
 impl SceneLights {
@@ -170,21 +166,7 @@ impl SceneLights {
             curves: Vec::new(),
             built: None,
             written: None,
-            cells: Self::use_cells(),
-            linear: GraphicsSettings::linear_light(),
         }
-    }
-
-    /** Tests can have every pixel look at all lights, which has to give the same picture. */
-    #[cfg(feature = "testing")]
-    fn use_cells() -> bool {
-        liberty_platform::Settings::get_value("Graphics", "LightCells")
-            .is_none_or(|value| value != "0")
-    }
-
-    #[cfg(not(feature = "testing"))]
-    fn use_cells() -> bool {
-        true
     }
 
     /** Whether the device can bind the textures of the scene beside those of the stages. */
@@ -210,10 +192,6 @@ impl SceneLights {
             ("CURVE_STEPS", ListedLight::CURVE_STEPS as f64),
             ("LIGHT_REACH", ListedLight::REACH as f64),
             ("EVERY_GROUP", ListedLight::EVERY_GROUP as f64),
-            (
-                "LINEAR_LIGHT",
-                GraphicsSettings::linear_light() as u32 as f64,
-            ),
         ];
         if self.maps.is_some() {
             constants.push(("SKY_STEPS", Surroundings::STEPS as f64));
@@ -323,10 +301,8 @@ impl SceneLights {
                 }) + 1
             });
             let mut light = LightConstants::new(&listed.light, view);
-            if self.linear {
-                for color in [&mut light.ambient, &mut light.diffuse, &mut light.specular] {
-                    *color = color.max(Vec4::ZERO).powf(DISPLAY_GAMMA);
-                }
+            for color in [&mut light.ambient, &mut light.diffuse, &mut light.specular] {
+                *color = color.max(Vec4::ZERO).powf(DISPLAY_GAMMA);
             }
             self.constants.push(ListedLightConstants {
                 light,
@@ -336,14 +312,13 @@ impl SceneLights {
                 padding: 0,
             });
         }
-        let cells = self.cells;
         self.grid.build(
             projection,
             self.constants.iter().map(|constants| {
                 let light = &constants.light;
                 let everywhere =
                     light.position.w == LightType::Directional.0 as f32 && constants.curve == 0;
-                if everywhere || !cells {
+                if everywhere {
                     LightReach::Everything
                 } else {
                     LightReach::Sphere {

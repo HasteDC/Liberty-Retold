@@ -99,10 +99,8 @@ override GRID_SLICES_PER_OCTAVE: f32;
 override CURVE_STEPS: u32;
 override LIGHT_REACH: f32;
 override EVERY_GROUP: u32;
-// Whether light adds up by its energy, as it does in nature, and shines brighter than white.
-override LINEAR_LIGHT: bool;
 
-// Whether it does so for this draw.
+// Whether light adds up by its energy in this draw, as it does in nature, and shines brighter than white.
 var<private> linear_light: bool;
 
 // Colours are kept as the display shows them, which is their energy to the power of 1 / DISPLAY_GAMMA. Multiplying
@@ -181,9 +179,9 @@ fn colour_of(energy: vec3<f32>) -> vec3<f32> {
     return to_colour(energy);
 }
 
-// The same of a listed light, whose colours are energy already if light adds up that way.
+// The same of a listed light, whose colours are energy already.
 fn listed_energy_of(colour: vec4<f32>) -> vec3<f32> {
-    if (LINEAR_LIGHT && !linear_light) {
+    if (!linear_light) {
         return to_colour(colour.rgb);
     }
     return colour.rgb;
@@ -434,7 +432,7 @@ fn light_at(position: vec3<f32>, normal: vec3<f32>, gloss: Gloss) -> Light {
 
 @fragment
 fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f32> {
-    linear_light = LINEAR_LIGHT && (lighting.lighting_flags & LIGHTING_BY_THE_GAME) == 0u;
+    linear_light = (lighting.lighting_flags & LIGHTING_BY_THE_GAME) == 0u;
     let size = length(surface.normal.xyz);
     let normal = select(vec3<f32>(0.0), surface.normal.xyz / size, size > 0.0) * surface.normal.w;
     sample_textures(input);

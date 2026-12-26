@@ -4,6 +4,7 @@ use crate::common::EffectArchetype;
 use crate::common::EffectLods;
 use crate::common::FrameTiming;
 use crate::common::GlowLights;
+use crate::common::ListedLights;
 use crate::common::Required;
 use crate::flight::CameraNebula;
 use crate::flight::Effect;
@@ -397,7 +398,7 @@ pub fn particle_effect_update<This: ParticleEffect + ?Sized>(
         alchemy_effect.set_transform(FxTransformSelector::World, &world);
         alchemy_effect.update_transforms();
         alchemy_effect.update(seconds);
-        if !base.has_light.get() && GlowLights::are_used() {
+        if !base.has_light.get() && ListedLights::are_used() {
             let to_effect = world.inverse();
             let glow = alchemy_effect.glow().map(|glow| FxGlow {
                 position: to_effect.transform_point3(glow.position),

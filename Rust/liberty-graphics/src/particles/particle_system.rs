@@ -6,7 +6,6 @@ use super::{
     ForceConstants, ParticleCurves, ParticleForce, ParticlePlan, ParticleSprites, ParticleStart,
     SpritesConstants,
 };
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, next_resource_id};
 use crate::shaders::ShaderCode;
 
@@ -146,7 +145,7 @@ impl ParticleSystem {
 
     /** Room for this many particles, or None if this device cannot run the programs. */
     pub fn new(context: &Rc<GpuContext>, capacity: u32) -> Option<Self> {
-        if capacity == 0 || !GraphicsSettings::gpu_particles() || !Self::supported(context) {
+        if capacity == 0 || !Self::supported(context) {
             return None;
         }
         context.attempt("particles", || Self::build(context, capacity))

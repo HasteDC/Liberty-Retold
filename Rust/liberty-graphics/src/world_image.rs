@@ -1,5 +1,4 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::GpuContext;
 use crate::scene::Bloom;
 use crate::shaders::ShaderCode;
@@ -29,12 +28,11 @@ impl WorldImage {
         anti_aliasing: AntiAliasing,
         lighting: Lighting,
     ) -> Option<wgpu::TextureFormat> {
-        let formats: &[wgpu::TextureFormat] =
-            if lighting == Lighting::Modern && GraphicsSettings::high_range() {
-                &[HIGH_RANGE_FORMAT, COLOR_FORMAT]
-            } else {
-                &[COLOR_FORMAT]
-            };
+        let formats: &[wgpu::TextureFormat] = if lighting == Lighting::Modern {
+            &[HIGH_RANGE_FORMAT, COLOR_FORMAT]
+        } else {
+            &[COLOR_FORMAT]
+        };
         formats.iter().copied().find(|format| {
             let flags = context.format_flags(*format);
             flags.contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
@@ -74,7 +72,7 @@ impl WorldImage {
         };
         let color = target("world", format, wgpu::TextureUsages::TEXTURE_BINDING);
         let depth = target("world depth", DEPTH_FORMAT, wgpu::TextureUsages::empty());
-        let tone_curve = GraphicsSettings::linear_light() && format == HIGH_RANGE_FORMAT;
+        let tone_curve = format == HIGH_RANGE_FORMAT;
         let multisampled = anti_aliasing.samples() > 1;
         let bloom = Bloom::new(
             context,

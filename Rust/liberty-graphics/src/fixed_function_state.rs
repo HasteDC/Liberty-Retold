@@ -8,7 +8,6 @@ use crate::fixed_function::{
     RasterizerKey, SamplerKey, StageConstants, TextureGroupKey, TransformConstants, WorldTransform,
 };
 use crate::graphics_device::GraphicsDevice;
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawCall, Viewport};
 use crate::scene::{PartLayout, ShadowConstants, ShadowReach, SunShadows};
 use crate::state_tables::StateTables;
@@ -20,6 +19,8 @@ use glam::{Affine3, Mat4, Vec3, Vec4};
 
 const STAGE_COUNT: usize = RenderPipeline::STAGE_COUNT;
 const ALL_STAGES: u32 = (1u32 << STAGE_COUNT) - 1;
+/** From how many places along a surface seen at an angle the modern look reads its texture. */
+const MODERN_ANISOTROPY: u32 = 16;
 const POINT_MAGNIFICATION: u32 = 1;
 const POINT_MINIFICATION: u32 = 2;
 
@@ -76,8 +77,6 @@ pub(crate) struct FixedFunctionState {
     /** What the current draw is lit as. */
     surface: Surface,
     reflects: bool,
-    /** Whether the settings let anything reflect. */
-    highlights: bool,
 }
 
 impl FixedFunctionState {
@@ -115,7 +114,6 @@ impl FixedFunctionState {
             light_selection: None,
             surface: Surface::Plain,
             reflects: false,
-            highlights: GraphicsSettings::highlights(),
         }
     }
 
@@ -421,11 +419,10 @@ impl FixedFunctionState {
             selection.surface.unwrap_or(self.material.surface)
         });
         let blended = self.render.alpha_blend_enable;
-        let is_reflecting_pass = match surface {
+        let reflects = match surface {
             Surface::Glass => blended,
             _ => self.render.z_write_enable && !blended,
         };
-        let reflects = is_reflecting_pass && self.highlights;
         self.lighting_dirty |= (surface, reflects) != (self.surface, self.reflects);
         (self.surface, self.reflects) = (surface, reflects);
     }
@@ -456,7 +453,7 @@ impl FixedFunctionState {
             self.draw_dirty = true;
         }
         let anisotropy = if device.in_modern_world() {
-            GraphicsSettings::anisotropy().max(1)
+            MODERN_ANISOTROPY
         } else {
             1
         };

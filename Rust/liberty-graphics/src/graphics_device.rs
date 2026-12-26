@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use liberty_platform::interop::{HResult, Rect, user32};
 use liberty_platform::{GameWindow, Log, Rectangle, SurfaceTarget};
 
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder, RecorderRef, Viewport, next_resource_id};
 use crate::output_mode::OutputMode;
 use crate::scene::SceneLights;
@@ -548,9 +547,9 @@ impl GraphicsDevice {
         }
     }
 
-    /** Whether the device can light the world the modern way, and the settings do not forbid it. */
+    /** Whether the device can light the world the modern way. */
     pub fn lights_pixels(&self) -> bool {
-        GraphicsSettings::pixel_lighting() && SceneLights::supported(&self.context)
+        SceneLights::supported(&self.context)
     }
 
     /** Whether draws go into the world, and are to be lit the modern way. */

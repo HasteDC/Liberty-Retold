@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use glam::{Mat4, Vec4};
 
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder};
 use crate::scene::{KeptDraw, ReplayPipelines, ReplayViews};
 use crate::shaders::ShaderCode;
@@ -72,7 +71,8 @@ impl Surroundings {
                 | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
         });
-        let program = (GraphicsSettings::surroundings() && context.computes())
+        let program = context
+            .computes()
             .then(|| {
                 context.attempt("the light of the surroundings", || {
                     Program::new(context, constants, textures, &sky, &light)

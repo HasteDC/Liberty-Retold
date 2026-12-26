@@ -3,14 +3,13 @@ use crate::common::ListedLights;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_graphics::{Light, ListedLight};
-use liberty_platform::{LightType, Settings};
+use liberty_platform::LightType;
 use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::interop::RenderHost;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 thread_local! {
-    static USED: bool = Settings::flag("Graphics", "EffectLights", true);
     static FALLOFFS: Vec<Rc<[f32]>> = (0..GlowLights::REACHES).map(|step| GlowLights::falloff(GlowLights::reach(step))).collect();
     static ROOM_GLOWS: RefCell<Vec<FxGlow>> = RefCell::default();
 }
@@ -36,11 +35,6 @@ impl GlowLights {
     const SETTLING_SECONDS: f32 = 0.25;
     /** The most glows that light a scene. The ones that look largest and brightest are taken. */
     const MOST: usize = 256;
-
-    /** Whether effects light what is around them, which the settings can forbid. */
-    pub fn are_used() -> bool {
-        USED.with(|used| *used) && ListedLights::are_used()
-    }
 
     fn reach(step: usize) -> f32 {
         let share = step as f32 / (Self::REACHES - 1) as f32;
@@ -114,7 +108,7 @@ impl GlowLights {
 
     /** Remembers the glow of an effect that is drawn in a room, to light the room when it is drawn next. */
     pub fn remember(glow: Option<FxGlow>) {
-        if Self::are_used() {
+        if ListedLights::are_used() {
             ROOM_GLOWS.with_borrow_mut(|glows| glows.extend(glow));
         }
     }
