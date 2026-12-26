@@ -19,6 +19,11 @@ impl GraphicsSettings {
         Self::number("HighRange", 1) != 0
     }
 
+    /** Whether the world is lit for every pixel instead of every vertex. */
+    pub fn pixel_lighting() -> bool {
+        Self::number("PixelLighting", 1) != 0
+    }
+
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

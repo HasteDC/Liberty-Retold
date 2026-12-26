@@ -41,6 +41,7 @@ pub(crate) struct PipelineKey {
     pub color_format: wgpu::TextureFormat,
     pub depth_format: wgpu::TextureFormat,
     pub samples: u32,
+    pub pixel_lighting: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,6 +51,8 @@ pub(crate) struct OutputStates {
     pub rasterizer: RasterizerKey,
     pub stencil_reference: u32,
     pub viewport: Viewport,
+    /** Whether the light is worked out for every pixel instead of every vertex. */
+    pub pixel_lighting: bool,
 }
 
 #[derive(Clone)]
@@ -95,6 +98,7 @@ pub(crate) struct FixedFunctionDevice {
     context: Rc<GpuContext>,
     recorder: RecorderRef,
     module: wgpu::ShaderModule,
+    scene_module: wgpu::ShaderModule,
     constants_layout: wgpu::BindGroupLayout,
     textures_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
@@ -120,10 +124,14 @@ impl FixedFunctionDevice {
     pub fn new(device: &GraphicsDevice) -> Self {
         let context = device.context().clone();
         let gpu = &context.device;
-        let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("FixedFunction"),
-            source: wgpu::ShaderSource::Wgsl(ShaderCode::load("FixedFunction").into()),
-        });
+        let shader = |name| {
+            gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(ShaderCode::load(name).into()),
+            })
+        };
+        let module = shader("FixedFunction");
+        let scene_module = shader("Scene");
 
         let constant_entries: Vec<wgpu::BindGroupLayoutEntry> = (0..4)
             .map(|slot| wgpu::BindGroupLayoutEntry {
@@ -223,6 +231,7 @@ impl FixedFunctionDevice {
         FixedFunctionDevice {
             recorder: device.recorder().clone(),
             module,
+            scene_module,
             constants_layout,
             textures_layout,
             pipeline_layout,
@@ -777,6 +786,11 @@ impl FixedFunctionDevice {
                 attributes: &layout.defaults,
             }),
         ];
+        let (module, vertex_entry, pixel_entry) = if key.pixel_lighting {
+            (&self.scene_module, "scene_vertex_main", "scene_pixel_main")
+        } else {
+            (&self.module, "vertex_main", "pixel_main")
+        };
         let strip = matches!(
             key.topology,
             wgpu::PrimitiveTopology::LineStrip | wgpu::PrimitiveTopology::TriangleStrip
@@ -788,14 +802,14 @@ impl FixedFunctionDevice {
                     label: Some("fixed function"),
                     layout: Some(&self.pipeline_layout),
                     vertex: wgpu::VertexState {
-                        module: &self.module,
-                        entry_point: Some("vertex_main"),
+                        module,
+                        entry_point: Some(vertex_entry),
                         compilation_options: Default::default(),
                         buffers: &buffers,
                     },
                     fragment: Some(wgpu::FragmentState {
-                        module: &self.module,
-                        entry_point: Some("pixel_main"),
+                        module,
+                        entry_point: Some(pixel_entry),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: key.color_format,
@@ -943,6 +957,7 @@ impl FixedFunctionDevice {
             color_format,
             depth_format: self.depth_format,
             samples,
+            pixel_lighting: output.pixel_lighting,
         };
         let pipeline_id = self.pipeline(key);
         let (constants_id, constant_offsets) = self.constants_binding();

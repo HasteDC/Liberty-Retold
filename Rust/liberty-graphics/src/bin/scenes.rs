@@ -20,6 +20,8 @@ mod tool {
 
     const SIZE: u32 = 256;
 
+    const SPHERE_RINGS: u32 = 16;
+
     const SCENES: &[&str] = &[
         "directional",
         "point",
@@ -255,9 +257,9 @@ mod tool {
         }
     }
 
-    fn geometries() -> Vec<(&'static str, Geometry)> {
+    fn geometries(sphere_rings: u32) -> Vec<(&'static str, Geometry)> {
         vec![
-            ("sphere", sphere(16, 24)),
+            ("sphere", sphere(sphere_rings, sphere_rings * 3 / 2)),
             ("floor", floor_grid(8)),
             (
                 "quad",
@@ -916,17 +918,23 @@ mod tool {
         }
     }
 
-    fn scenes(data: &str, output: &str, textures: &str, world: Option<AntiAliasing>) {
+    fn scenes(
+        data: &str,
+        output: &str,
+        textures: &str,
+        world: Option<AntiAliasing>,
+        sphere_rings: u32,
+    ) {
         DataFolder::open(data);
         let _ = FileSystem::create_directory(&FileSystem::join(output, "geometry"));
-        for (name, geometry) in geometries() {
+        for (name, geometry) in geometries(sphere_rings) {
             FileSystem::write_all_bytes(
                 &FileSystem::join(output, &format!("geometry/{name}.bin")),
                 &geometry.to_bytes(),
             )
             .expect("the geometry is written");
         }
-        let geometry: Vec<(String, Geometry)> = geometries()
+        let geometry: Vec<(String, Geometry)> = geometries(sphere_rings)
             .into_iter()
             .map(|(name, _)| {
                 let bytes = FileSystem::read_all_bytes(&FileSystem::join(
@@ -1420,6 +1428,10 @@ mod tool {
                 arguments
                     .get(5)
                     .and_then(|name| AntiAliasing::from_name(name)),
+                arguments
+                    .get(6)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(SPHERE_RINGS),
             ),
             Some("decode") if arguments.len() >= 4 => decode(&arguments[2], &arguments[3]),
             Some("stored") if arguments.len() >= 6 => {
@@ -1436,7 +1448,7 @@ mod tool {
             ),
             _ => {
                 println!(
-                    "liberty-graphics-scenes scenes <data> <output> <textures.txt> [anti-aliasing of the world they are drawn in] | decode <data> <output.txt> | compare <left> <right> <difference> [tolerance]"
+                    "liberty-graphics-scenes scenes <data> <output> <textures.txt> [anti-aliasing of the world they are drawn in] [rings of the sphere, up to 200] | decode <data> <output.txt> | compare <left> <right> <difference> [tolerance]"
                 );
             }
         }

@@ -537,6 +537,11 @@ impl GraphicsDevice {
         }
     }
 
+    /** Whether draws go into the world, and not into the frame. */
+    pub fn in_world(&self) -> bool {
+        self.world_bound
+    }
+
     pub fn end_world(&mut self) -> bool {
         if !std::mem::take(&mut self.world_bound) {
             return false;

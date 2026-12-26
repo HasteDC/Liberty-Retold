@@ -7,6 +7,7 @@ use crate::fixed_function::{
     RasterizerKey, SamplerKey, StageConstants, TextureGroupKey, TransformConstants, WorldTransform,
 };
 use crate::graphics_device::GraphicsDevice;
+use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawCall, Viewport};
 use crate::state_tables::StateTables;
 use crate::{
@@ -67,6 +68,7 @@ pub(crate) struct FixedFunctionState {
     bound_textures: [Option<BoundTexture>; STAGE_COUNT],
     bound_samplers: [Option<(u64, wgpu::Sampler)>; STAGE_COUNT],
     texture_group: Option<TextureGroupKey>,
+    pixel_lighting: bool,
 }
 
 impl FixedFunctionState {
@@ -100,6 +102,7 @@ impl FixedFunctionState {
             bound_textures: std::array::from_fn(|_| None),
             bound_samplers: std::array::from_fn(|_| None),
             texture_group: None,
+            pixel_lighting: GraphicsSettings::pixel_lighting(),
         }
     }
 
@@ -304,7 +307,6 @@ impl FixedFunctionState {
     }
 
     pub fn flush(&mut self, device: &GraphicsDevice, vertex_format: VertexFormat) {
-        let _ = device;
         if self.bound_format.is_none() {
             self.functions().bind();
         }
@@ -318,6 +320,10 @@ impl FixedFunctionState {
             self.write_output_states();
             self.output_dirty = false;
         }
+        self.output.pixel_lighting = self.pixel_lighting
+            && self.render.lighting
+            && device.in_world()
+            && (vertex_format & VertexFormat::PositionKindMask) != VertexFormat::XyzRhw;
         if self.transforms_dirty {
             self.write_transforms();
             self.transforms_dirty = false;
@@ -493,6 +499,7 @@ impl FixedFunctionState {
             rasterizer,
             stencil_reference,
             viewport: shifted,
+            ..self.output
         };
     }
 

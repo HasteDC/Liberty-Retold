@@ -197,7 +197,7 @@ struct VertexInput {
 };
 
 struct PixelInput {
-    @builtin(position) position: vec4<f32>,
+    @builtin(position) @invariant position: vec4<f32>,
     @location(0) diffuse: vec4<f32>,
     @location(1) specular: vec4<f32>,
     @location(2) texture0: vec4<f32>,
@@ -289,6 +289,11 @@ fn set_texture(output: ptr<function, PixelInput>, stage: u32, value: vec4<f32>) 
 
 @vertex
 fn vertex_main(input: VertexInput) -> PixelInput {
+    return transformed_vertex(input, true);
+}
+
+// Keeps the colours of the vertex when it is not to be lit here.
+fn transformed_vertex(input: VertexInput, light_vertex: bool) -> PixelInput {
     var output: PixelInput;
     output.position = vec4<f32>(0.0);
     output.diffuse = vec4<f32>(0.0);
@@ -328,7 +333,7 @@ fn vertex_main(input: VertexInput) -> PixelInput {
     let clip = transforms.projection * vec4<f32>(position, 1.0);
     output.position = clip;
 
-    if ((lighting.lighting_flags & LIGHTING_ENABLE) != 0u) {
+    if (light_vertex && (lighting.lighting_flags & LIGHTING_ENABLE) != 0u) {
         let source_diffuse = material_color(lighting.material_sources & 3u, lighting.material_diffuse, diffuse, specular, fvf);
         let source_ambient = material_color((lighting.material_sources >> 2u) & 3u, lighting.material_ambient, diffuse, specular, fvf);
         let source_specular = material_color((lighting.material_sources >> 4u) & 3u, lighting.material_specular, diffuse, specular, fvf);
@@ -510,6 +515,10 @@ fn stage_texel(stage: u32, data: StageData, value: vec4<f32>, plane: texture_2d<
 
 @fragment
 fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
+    return textured_pixel(input);
+}
+
+fn textured_pixel(input: PixelInput) -> vec4<f32> {
     var texels = array<vec4<f32>, 8>(
         stage_texel(0u, pixel.stages[0], input.texture0, texture2d0, textureCube0, sampler0),
         stage_texel(1u, pixel.stages[1], input.texture1, texture2d1, textureCube1, sampler1),
