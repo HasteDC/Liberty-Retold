@@ -56,6 +56,16 @@ impl<TValue: Copy> FxLeafRamp<TValue> {
         self.reset_segment();
     }
 
+    /** The curve as the graphics card takes it. */
+    pub fn card_words(&self, word: impl Fn(TValue) -> u32) -> Vec<u32> {
+        let keys = self.keys.borrow();
+        let mut words = vec![self.easing.get().0, keys.len() as u32];
+        for key in keys.iter() {
+            words.extend([key.time.to_bits(), word(key.value)]);
+        }
+        words
+    }
+
     pub fn find(&self, time: f32) -> (bool, i32, f32, TValue) {
         let keys = self.keys.borrow();
         let last = keys.len() - 1;

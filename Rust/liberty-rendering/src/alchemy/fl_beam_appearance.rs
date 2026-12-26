@@ -10,8 +10,8 @@ use crate::PipelineExtensions;
 
 use super::{
     AlchemyRenderer, BeamParticle, FLBeamAppearanceProperties, FxAppearance, FxBatchQueue,
-    FxDrawBatch, FxMath, FxNode, FxNodeProperties, FxParticle, FxParticleKind, FxParticleMotion,
-    FxPooledAppearance, FxSphere, FxTextureInfo,
+    FxBlendPair, FxDrawBatch, FxMath, FxNode, FxNodeProperties, FxParticle, FxParticleKind,
+    FxParticleMotion, FxPooledAppearance, FxSphere, FxTextureInfo,
 };
 use glam::{Mat3, Vec2, Vec3};
 
@@ -59,6 +59,10 @@ impl FLBeamAppearance {
                     0
                 },
             )
+    }
+
+    pub fn blend(&self, node: &FxNode) -> FxBlendPair {
+        Self::beam_properties(node).blend.get()
     }
 
     pub fn index_count(&self, node: &FxNode) -> i32 {

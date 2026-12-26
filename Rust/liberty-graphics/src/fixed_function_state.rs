@@ -386,7 +386,7 @@ impl FixedFunctionState {
         topology: wgpu::PrimitiveTopology,
         vertices: (u64, &wgpu::Buffer, u64),
         indices: Option<(u64, &wgpu::Buffer, u64)>,
-        call: DrawCall,
+        call: DrawCall<'_>,
     ) {
         if self.texture_group.is_none() {
             let samplers: [(u64, wgpu::Sampler); STAGE_COUNT] = std::array::from_fn(|stage| {

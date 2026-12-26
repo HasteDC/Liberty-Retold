@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use super::{FxEasing, FxLeafRamp, IFxScalarCurve};
+use super::{FxEasing, FxLeafRamp, IFxCardCurve, IFxScalarCurve};
 
 pub(crate) struct FxRampSingle {
     ramp: FxLeafRamp<f32>,
@@ -66,6 +66,12 @@ impl FxRampSingle {
             _ => {}
         }
         (end - start) * fraction + start
+    }
+}
+
+impl IFxCardCurve for FxRampSingle {
+    fn card_words(&self) -> Vec<u32> {
+        self.ramp.card_words(f32::to_bits)
     }
 }
 

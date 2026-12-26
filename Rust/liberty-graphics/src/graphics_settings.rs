@@ -30,6 +30,11 @@ impl GraphicsSettings {
         Self::pixel_lighting() && Self::number("LinearLight", 1) != 0
     }
 
+    /** Whether the particles of effects are moved by the graphics card where it can. */
+    pub fn gpu_particles() -> bool {
+        Self::number("GpuParticles", 1) != 0
+    }
+
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

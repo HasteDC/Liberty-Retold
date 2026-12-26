@@ -1,13 +1,15 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
+use liberty_graphics::{ParticleSprites, SpriteCurves, SpriteShape};
 use liberty_platform::PrimitiveType;
 
 use super::{
-    FxAppearance, FxBatchQueue, FxMath, FxNode, FxNodeProperties, FxParticleKind, FxParticleMotion,
-    FxPooledAppearance, FxRectAppearanceProperties, FxSphere, FxTextureInfo, RectParticle,
+    FxAppearance, FxBatchQueue, FxCardParticles, FxMath, FxNode, FxNodeProperties, FxParticleKind,
+    FxParticleMotion, FxPooledAppearance, FxRectAppearanceProperties, FxSphere, FxTextureInfo,
+    RectParticle,
 };
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 const BLUR_TIME: f32 = 0.03333;
 
@@ -87,7 +89,7 @@ impl FxRectAppearance {
         let renderer = node.renderer();
         let properties = Self::rect_properties(node);
         let parameter = node.parameter.get();
-        let lod = if self.pooled.particles.head().is_some() {
+        let lod = if self.pooled.has_particles() {
             properties.lod_curve.sample(parameter, node.intensity.get())
         } else {
             0.0
@@ -105,7 +107,7 @@ impl FxRectAppearance {
     }
 
     pub fn update(&self, node: &FxNode, appearance: &FxAppearance, seconds: f32) {
-        appearance.start_update(node, seconds, self.pooled.particles.head().is_some());
+        appearance.start_update(node, seconds, self.pooled.has_particles());
         let properties = Self::rect_properties(node);
         self.texture(node).update_frame(
             properties.texture_crc.get(),
@@ -115,14 +117,67 @@ impl FxRectAppearance {
             node.age.get(),
             seconds,
         );
-        appearance.apply_fields::<RectParticle>(node, self.pooled.particles.head(), None);
-        self.pooled
-            .advance_particles(node, &node.renderer(), seconds);
+        self.pooled.move_particles(node, appearance, seconds);
     }
 
     pub fn draw(&self, node: &FxNode, appearance: &FxAppearance) {
-        if self.pooled.particles.head().is_some() {
+        if !self.pooled.has_particles() {
+            return;
+        }
+        if let Some(card) = self.pooled.on_card() {
+            self.draw_on_card(node, card);
+        } else {
             appearance.draw_batched(node, FxBatchQueue::Rect);
+        }
+    }
+
+    fn draw_on_card(&self, node: &FxNode, card: &FxCardParticles) {
+        let renderer = node.renderer();
+        let properties = Self::rect_properties(node);
+        let parameter = node.parameter.get();
+        let level = properties.lod_curve.sample(parameter, node.intensity.get());
+        if level == 0.0 {
+            return;
+        }
+        let texture = self.texture(node);
+        let view_world = renderer.camera().inverse_transform() * node.world.get();
+        let curves = {
+            let pipeline = &mut *renderer.pipeline.borrow_mut();
+            SpriteCurves {
+                color: properties.color.card_place(pipeline),
+                alpha: properties.alpha.card_place(pipeline),
+                frame: properties.particle_texture_frame.card_place(pipeline),
+                size: properties.scale.card_place(pipeline),
+                second: properties.length.card_place(pipeline),
+                third: properties.width.card_place(pipeline),
+            }
+        };
+        let sprites = card.make_sprites(
+            &renderer,
+            &ParticleSprites {
+                shape: SpriteShape::Streak {
+                    motion_blur: properties.motion_blur.get(),
+                    centered: properties.center_on_position.get(),
+                    angle_fade: properties.viewing_angle_fade.get(),
+                },
+                curves,
+                parameter,
+                level,
+                to_view: Mat4::from(view_world),
+                camera: node
+                    .world
+                    .get()
+                    .inverse()
+                    .transform_point3(renderer.camera().position()),
+                frames: &texture.sprite_frames(properties),
+            },
+        );
+        if let Some(sprites) = sprites {
+            renderer.card_draws.borrow_mut().add(
+                properties.blend.get(),
+                texture.frame().texture(),
+                sprites,
+            );
         }
     }
 

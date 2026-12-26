@@ -13,14 +13,15 @@ use crate::fixed_function_state::FixedFunctionState;
 use crate::graphics_device::{ERROR_DEVICE_REMOVED, GraphicsDevice};
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawCall, Viewport};
+use crate::particles::ParticleSystem;
 use crate::pipeline_options::PipelineOptions;
 use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
 use crate::text_painter::TextPainter;
 use crate::{
     AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, LightSelection,
-    ListedLight, Material, PipelineIndexBuffer, PipelineLight, PipelineTexture,
-    PipelineVertexBuffer, PixelFormat, PixelRectangle, RenderStates, ScreenArea, StageStates,
-    TextureOperation,
+    ListedLight, Material, ParticleForce, ParticleSprites, ParticleStart, PipelineIndexBuffer,
+    PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat, PixelRectangle,
+    RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
 };
 use glam::{Mat4, Vec4};
 
@@ -554,6 +555,92 @@ impl RenderPipeline {
             },
         );
         true
+    }
+
+    /** Gives up all particles, and makes room for this many new ones. Returns whether the graphics card can move them;
+    if not, they have to be moved and drawn by the caller. */
+    pub fn create_particles(&mut self, capacity: u32) -> bool {
+        let context = self.device.context().clone();
+        let mut recorder = self.device.recorder().borrow_mut();
+        recorder.submit();
+        recorder.particles = ParticleSystem::new(&context, capacity);
+        recorder.particles.is_some()
+    }
+
+    fn with_particles<R>(&self, work: impl FnOnce(&mut ParticleSystem) -> R) -> Option<R> {
+        self.device
+            .recorder()
+            .borrow_mut()
+            .particles
+            .as_mut()
+            .map(work)
+    }
+
+    /** Adds a curve or a ramp of curves for particles, and returns where it is. Both are lists of an easing, the number
+    of keys, and for every key its place and its value: a number, a colour, or for ramps where a curve is. */
+    pub fn add_particle_curve(&mut self, words: Vec<u32>) -> u32 {
+        self.with_particles(|particles| particles.add_curve(words))
+            .unwrap_or(0)
+    }
+
+    pub fn start_particle(&mut self, start: ParticleStart) {
+        self.with_particles(|particles| particles.start(start));
+    }
+
+    /** Moves the particles in these slots by the forces, one after the other, and their velocity. */
+    pub fn step_particles(&mut self, slots: &[u32], seconds: f32, forces: &[ParticleForce]) {
+        if !slots.is_empty() {
+            self.with_particles(|particles| particles.step(slots, seconds, forces));
+        }
+    }
+
+    /** Has the graphics card make the sprites of the particles in these slots, in the space of the camera. They are to
+    be drawn by `draw_sprites` later. */
+    pub fn make_sprites(
+        &mut self,
+        sprites: &ParticleSprites,
+        slots: &[u32],
+    ) -> Option<SpriteRange> {
+        if slots.is_empty() {
+            return None;
+        }
+        self.with_particles(|particles| particles.make_sprites(sprites, slots))
+    }
+
+    /** Draws sprites with the states and the texture that are set, the first ones first. */
+    pub fn draw_sprites(&mut self, ranges: &[SpriteRange]) {
+        const FORMAT: VertexFormat =
+            VertexFormat(VertexFormat::Xyz.0 | VertexFormat::Diffuse.0 | VertexFormat::Texture1.0);
+        let drawable = !ranges.is_empty() && self.can_draw("DrawSprites");
+        if drawable {
+            self.state.flush(&self.device, FORMAT);
+        }
+        let Some(draws) = self.with_particles(|particles| particles.take_draws(ranges)) else {
+            return;
+        };
+        if !drawable {
+            return;
+        }
+        self.trace_draw(
+            "DrawSprites",
+            PrimitiveType::TriangleList,
+            FORMAT,
+            ranges.iter().map(|range| range.count() * 2).sum(),
+            &PipelineVertexBuffer::none(),
+            &PipelineIndexBuffer::none(),
+            0,
+        );
+        let submission = self.submission();
+        for draw in &draws {
+            self.state.draw(
+                submission,
+                FORMAT,
+                wgpu::PrimitiveTopology::TriangleList,
+                (draw.id, &draw.vertices, 0),
+                Some((draw.indices_id, &draw.indices, 0)),
+                DrawCall::IndexedParts(&draw.parts),
+            );
+        }
     }
 
     pub fn text_atlas_size(&self) -> Option<[u32; 2]> {

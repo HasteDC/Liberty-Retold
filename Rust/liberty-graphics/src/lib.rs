@@ -17,6 +17,7 @@ mod light;
 mod material;
 mod material_color_source;
 mod output_mode;
+mod particles;
 mod pipeline_index_buffer;
 mod pipeline_light;
 mod pipeline_options;
@@ -68,6 +69,9 @@ pub(crate) use graphics_device::GraphicsDevice;
 pub use light::Light;
 pub use material::Material;
 pub use material_color_source::MaterialColorSource;
+pub use particles::{
+    ParticleForce, ParticleSprites, ParticleStart, SpriteCurves, SpriteRange, SpriteShape,
+};
 pub use pipeline_index_buffer::PipelineIndexBuffer;
 pub use pipeline_light::PipelineLight;
 pub use pipeline_texture::PipelineTexture;

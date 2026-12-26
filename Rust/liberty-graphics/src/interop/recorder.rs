@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::graphics_device::COLOR_FORMAT;
 use crate::interop::Viewport;
+use crate::particles::ParticleSystem;
 
 thread_local! {
     static NEXT_RESOURCE_ID: Cell<u64> = const { Cell::new(1) };
@@ -150,7 +151,7 @@ pub(crate) struct DrawBindings<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum DrawCall {
+pub(crate) enum DrawCall<'a> {
     Vertices {
         count: u32,
     },
@@ -159,6 +160,8 @@ pub(crate) enum DrawCall {
         first: u32,
         base_vertex: i32,
     },
+    /** Several draws from the first index on, each with its number of indices and its first vertex. */
+    IndexedParts(&'a [(u32, i32)]),
 }
 
 #[derive(Default)]
@@ -192,6 +195,7 @@ pub(crate) struct Recorder {
     pub index_ring: UploadRing,
     pub constant_rings: [UploadRing; 4],
     pub storage_ring: UploadRing,
+    pub particles: Option<ParticleSystem>,
 }
 
 impl Recorder {
@@ -234,6 +238,7 @@ impl Recorder {
                 wgpu::BufferUsages::STORAGE,
                 "storage ring",
             ),
+            particles: None,
         }
     }
 
@@ -364,7 +369,7 @@ impl Recorder {
         pass.set_viewport(x, y, width, height, min_depth, max_depth);
     }
 
-    pub fn draw(&mut self, bindings: &DrawBindings<'_>, call: DrawCall) {
+    pub fn draw(&mut self, bindings: &DrawBindings<'_>, call: DrawCall<'_>) {
         let limit = self.context.device.limits().max_texture_dimension_2d as f32;
         if self.pass().is_none() {
             return;
@@ -421,6 +426,11 @@ impl Recorder {
                 first,
                 base_vertex,
             } => pass.draw_indexed(first..first + count, base_vertex, 0..1),
+            DrawCall::IndexedParts(parts) => {
+                for &(count, base_vertex) in parts {
+                    pass.draw_indexed(0..count, base_vertex, 0..1);
+                }
+            }
         }
         self.bound = bound;
     }
@@ -503,8 +513,13 @@ impl Recorder {
             ring.submit(&queue);
         }
         self.storage_ring.submit(&queue);
-        if let Some(encoder) = self.encoder.take() {
-            queue.submit([encoder.finish()]);
+        let particles = self.particles.as_mut().and_then(ParticleSystem::encode);
+        let drawn = self.encoder.take().map(wgpu::CommandEncoder::finish);
+        if particles.is_some() || drawn.is_some() {
+            queue.submit(particles.into_iter().chain(drawn));
+        }
+        if let Some(particles) = &mut self.particles {
+            particles.submitted();
         }
         self.submission += 1;
         self.recorded = false;

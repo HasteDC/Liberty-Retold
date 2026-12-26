@@ -6,7 +6,7 @@ use liberty_graphics::textures::{
 };
 use liberty_platform::Log;
 
-use super::{FxAnimatedSingleRamp, FxMath};
+use super::{FxAnimatedSingleRamp, FxAppearance, FxMath, FxTexturedProperties};
 
 pub(crate) struct FxTextureInfo {
     textures: TextureLibraryRef,
@@ -86,6 +86,26 @@ impl FxTextureInfo {
         if texture != TextureReference::none() {
             *frame = texture.frame(frame_number);
         }
+    }
+
+    /** Left, top, right and bottom of what the sprites show: all frames if every particle has its own, or the one
+    they share. */
+    pub fn sprite_frames(&self, properties: &FxTexturedProperties) -> Vec<[f32; 4]> {
+        let edges = |mut frame: TextureFrame| {
+            FxAppearance::flip_frame(&mut frame, properties);
+            [frame.u0, frame.v0, frame.u1, frame.v1]
+        };
+        let count = self.frame_count();
+        if count <= 1 || properties.use_common_texture_frame.get() {
+            return vec![edges(self.frame())];
+        }
+        (0..count)
+            .map(|number| {
+                let mut frame = self.frame();
+                self.get_frame(number, &mut frame);
+                edges(frame)
+            })
+            .collect()
     }
 
     pub fn update_frame(
