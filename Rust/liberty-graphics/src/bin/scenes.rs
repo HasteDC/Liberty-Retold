@@ -13,7 +13,7 @@ mod tool {
     use liberty_graphics::{
         AntiAliasing, BlendFactor, BuffersInfo, ColorDepth, CompareFunction, CullMode, DrawTrace,
         FillMode, Light, LightSelection, ListedLight, Material, MaterialColorSource,
-        PipelineTexture, PixelFormat, PixelRectangle, RenderPipeline, RenderPipelineRef,
+        PipelineTexture, PixelFormat, PixelRectangle, RenderPipeline, RenderPipelineRef, Surface,
         TextureAddress, TextureArgument, TextureCoordinateGeneration, TextureFilter,
         TextureOperation, TextureTransformFlags,
     };
@@ -390,7 +390,7 @@ mod tool {
                 specular: Vec4::new(1.0, 1.0, 1.0, 1.0),
                 emissive: Vec4::new(0.02, 0.02, 0.05, 1.0),
                 power: 24.0,
-                rough: false,
+                surface: Surface::Plain,
             };
             self.pipeline.borrow_mut().set_material(&material);
         }

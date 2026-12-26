@@ -150,6 +150,9 @@ impl GraphicsDevice {
             .using_resolution(adapter_limits.clone())
             .using_alignment(adapter_limits.clone());
         limits.max_texture_dimension_2d = limits.max_texture_dimension_2d.min(16384);
+        limits.max_sampled_textures_per_shader_stage = adapter_limits
+            .max_sampled_textures_per_shader_stage
+            .min(SceneLights::TEXTURES);
         if !limits.check_limits(&adapter_limits) {
             limits = adapter_limits.clone();
         }
@@ -568,7 +571,6 @@ impl GraphicsDevice {
                 ..Viewport::default()
             };
             let mut recorder = self.recorder.borrow_mut();
-            world.adaptation.measure(&mut recorder);
             world.bloom.spread(&mut recorder);
             recorder.present(target, &world.pipeline, &world.group, &viewport);
         }

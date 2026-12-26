@@ -37,9 +37,12 @@ struct Light {
 
 // How the surface at this pixel reflects lights.
 struct Gloss {
-    // The share of the light it reflects when looked at straight, 0 if it reflects none.
+    // The share of the light it reflects when looked at straight.
     colour: vec3<f32>,
     roughness: f32,
+    // The strength of its highlights, and how much it mirrors the sky.
+    highlights: f32,
+    reflections: f32,
 };
 
 // A light of the whole scene, whose colours are energy already. The grid divides the view into cells, each with the lights that reach it.
@@ -61,11 +64,11 @@ struct SceneData {
 // effects do too, and from LIGHTING_GROUP_SHIFT on the group of the lights that do.
 const LIGHTING_LISTED: u32 = 32u;
 const LIGHTING_EFFECTS: u32 = 64u;
+// Whether the draw is lit as softly as the game lit it, as planets and the painted walls of rooms.
+const LIGHTING_PLAIN: u32 = 128u;
 const LIGHTING_GROUP_SHIFT: u32 = 8u;
-// How much of its lights the draw reflects, from 0 to 255.
-const LIGHTING_GLOSS_SHIFT: u32 = 16u;
 // How much its light from all sides has the colours of the sky, from 0 to 255.
-const LIGHTING_SKY_SHIFT: u32 = 24u;
+const LIGHTING_SKY_SHIFT: u32 = 16u;
 
 override GRID_COLUMNS: u32;
 override GRID_ROWS: u32;
@@ -81,31 +84,25 @@ override LINEAR_LIGHT: bool;
 // Colours are kept as the display shows them, which is their energy to the power of 1 / DISPLAY_GAMMA. Multiplying
 // two such colours multiplies their energies too, so that only sums have to be made of the energy itself.
 const DISPLAY_GAMMA: f32 = 2.2;
-// How fast a surface gets darker as it turns away from a light. 1 is right in nature, and the DISPLAY_GAMMA gives what
-// the game was made for. In between, planets keep their soft edge between day and night, and ships do not look flat.
-const TURNING_CONTRAST: f32 = 1.5;
-// The game gave everything much light from all sides and little from its lamps and suns, which looks flat. These are
-// the shares of that light which are used, so that shadows get deeper and what faces a light gets brighter.
-const AMBIENT_SHARE: f32 = 0.6;
-const LAMP_SHARE: f32 = 1.4;
+// The game's even light from all sides is made a little weaker and the darks a little deeper, so that lamps, suns and
+// shadows give things their shape.
+const AMBIENT_SHARE: f32 = 0.8;
+// Energies add up to less than the colours the game added, which this makes up for where a lamp or a sun shines.
+const LAMP_SHARE: f32 = 2.0;
+const CONTRAST: f32 = 1.12;
 // Light on a surface is kept as it is up to LIGHT_KNEE, and gets no brighter than LIGHT_LIMIT. Some lamps are many
-// times brighter than white, made at a time when that was as good as white.
+// times brighter than white, made at a time when that was as good as white. Where light is painted on already, it is
+// not to get brighter than white.
 const LIGHT_KNEE: f32 = 0.8;
 const LIGHT_LIMIT: f32 = 1.6;
-// How rough grimy and clean metal is. The textures of the game do not say where a surface is polished, but what is
-// painted darkest on a hull is its joints, its soot and its rust, and what is bright is its plating.
-const GRIMY: f32 = 0.65;
-const POLISHED: f32 = 0.42;
-const GRIME_COLOUR: f32 = 0.1;
-const PLATING_COLOUR: f32 = 0.55;
-// The share of the light that polished metal of a white texture reflects.
-const REFLECTED: f32 = 0.16;
-const HIGHLIGHT_LIMIT: f32 = 2.0;
-// How much of the light from all sides comes from where the sky is bright, and in its colours. The rest is even.
-const SKY_SHARE: f32 = 0.75;
-const SKY_LIMIT: f32 = 3.0;
-// Polished metal shows the sky like a dim mirror, most of all where it is seen from the side.
-const SKY_REFLECTED: f32 = 2.0;
+// How much smoother than its surroundings a brighter place of a texture is taken to be: plating shines, and grime,
+// joints and markings do not.
+const SHINE_CONTRAST: f32 = 2.0;
+const GRIME_ROUGHNESS: f32 = 0.3;
+// How much of the light from all sides comes from where the sky is bright and in its colours, and how far it goes.
+const SKY_SHARE: f32 = 0.6;
+const SKY_LEAST: f32 = 0.3;
+const SKY_MOST: f32 = 2.2;
 // Far beyond what the texture stages can make of light at its limit.
 const BRIGHTEST: f32 = 64.0;
 
@@ -148,11 +145,11 @@ fn colour_of(energy: vec3<f32>) -> vec3<f32> {
     return pow(energy, vec3<f32>(1.0 / DISPLAY_GAMMA));
 }
 
-fn limited_light(colour: vec3<f32>) -> vec3<f32> {
+fn limited_light(colour: vec3<f32>, plain: bool) -> vec3<f32> {
     if (!LINEAR_LIGHT) {
         return saturate3(colour);
     }
-    let room = LIGHT_LIMIT - LIGHT_KNEE;
+    let room = select(LIGHT_LIMIT, 1.0, plain) - LIGHT_KNEE;
     let over = max(colour - LIGHT_KNEE, vec3<f32>(0.0));
     return min(colour, vec3<f32>(LIGHT_KNEE)) + room * (1.0 - exp(-over / room));
 }
@@ -176,49 +173,74 @@ fn attenuation_at(light: LightData, distance: f32) -> f32 {
     return select(1.0, 1.0 / divisor, divisor > 0.0);
 }
 
-// Bright plates are smoother than dark joints, and metal is smoother than stone. Where the surface bends within a pixel, its highlight is spread as
-// much as the pixel sees of it, or it would flicker.
-fn gloss_at(normal: vec3<f32>) -> Gloss {
-    let strength = f32((lighting.lighting_flags >> LIGHTING_GLOSS_SHIFT) & 255u) / 255.0;
-    let painted = select(vec3<f32>(0.5), texels[0].rgb, pixel.stages[0].texture_kind == TEXTURE_2D);
-    let plating = smoothstep(GRIME_COLOUR, PLATING_COLOUR, dot(painted, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let along_x = dpdx(normal);
-    let along_y = dpdy(normal);
-    let bend = min(dot(along_x, along_x) + dot(along_y, along_y), 0.2);
-    let roughness = mix(GRIMY, POLISHED, plating * strength);
-    return Gloss(painted * REFLECTED * plating * strength, sqrt(sqrt(min(pow(roughness, 4.0) + bend, 1.0))));
+fn luminance(colour: vec3<f32>) -> f32 {
+    return dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
-// The share of a light that a surface reflects towards the eye: the GGX distribution of its facets, with the usual
-// approximation of how much they cover each other.
+// Where a surface bends within a pixel, its highlight is spread as much as the pixel sees of it, or it would flicker.
+fn gloss_at(input: PixelInput, normal: vec3<f32>) -> Gloss {
+    let finish = lighting.finish;
+    let average = textureSampleBias(texture2d0, sampler0, stage_coordinates(pixel.stages[0], input.texture0).xy, 4.0).rgb;
+    let along_x = dpdx(normal);
+    let along_y = dpdy(normal);
+    if (finish.highlights + finish.reflections == 0.0) {
+        return Gloss(vec3<f32>(0.0), 1.0, 0.0, 0.0);
+    }
+    let textured = pixel.stages[0].texture_kind == TEXTURE_2D;
+    let painted = select(vec3<f32>(0.5), texels[0].rgb, textured);
+    let brightness = luminance(painted);
+    let stands_out = select(0.0, brightness - luminance(average), textured);
+    let shine = saturate1(0.5 + stands_out * SHINE_CONTRAST) * saturate1(brightness * 3.0);
+    let bend = min(dot(along_x, along_x) + dot(along_y, along_y), 0.2);
+    let roughness = min(finish.roughness + (1.0 - shine) * GRIME_ROUGHNESS, 1.0);
+    return Gloss(
+        mix(vec3<f32>(0.04), energy_of(painted), finish.metalness),
+        sqrt(sqrt(min(pow(roughness, 4.0) + bend, 1.0))),
+        finish.highlights * shine,
+        finish.reflections * shine);
+}
+
+// The usual rise of what a surface reflects toward its edge, up to `most`.
+fn edge_share(colour: vec3<f32>, most: vec3<f32>, facing: f32) -> vec3<f32> {
+    return colour + (most - colour) * pow(1.0 - saturate1(facing), 5.0);
+}
+
+// The share of a light that a surface reflects toward the eye: the GGX distribution of its facets, and how much they
+// cover each other after Smith. As the lights of the game are not divided by pi, this is not either.
 fn reflected_share(gloss: Gloss, normal: vec3<f32>, to_light: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
     let between = normalize(to_light + to_eye);
     let facing = max(dot(normal, between), 0.0);
-    let along = max(dot(to_light, between), 0.0);
     let spread = pow(gloss.roughness, 4.0);
     let divisor = facing * facing * (spread - 1.0) + 1.0;
-    return gloss.colour * spread / (divisor * divisor * max(along * along, 0.1) * (4.0 * gloss.roughness + 2.0));
+    let covering = (gloss.roughness + 1.0) * (gloss.roughness + 1.0) / 8.0;
+    let seen = mix(vec2<f32>(max(dot(normal, to_eye), 0.0), max(dot(normal, to_light), 0.0)), vec2<f32>(1.0), covering);
+    return edge_share(gloss.colour, vec3<f32>(1.0), dot(between, to_eye)) * spread / (4.0 * divisor * divisor * seen.x * seen.y);
+}
+
+// How much of the sky reaches the draw. Inside a nebula there is none.
+fn sky_share() -> f32 {
+    return f32((lighting.lighting_flags >> LIGHTING_SKY_SHIFT) & 255u) / 255.0;
+}
+
+fn sky_direction(direction: vec3<f32>) -> vec3<f32> {
+    return scene.sky_from_view[0].xyz * direction.x + scene.sky_from_view[1].xyz * direction.y + scene.sky_from_view[2].xyz * direction.z;
 }
 
 // The light of the sky on a surface that faces this way, relative to an even light.
 fn light_of_sky(direction: vec3<f32>) -> vec3<f32> {
-    let share = SKY_SHARE * f32(lighting.lighting_flags >> LIGHTING_SKY_SHIFT) / 255.0;
-    let way = scene.sky_from_view[0].xyz * direction.x + scene.sky_from_view[1].xyz * direction.y + scene.sky_from_view[2].xyz * direction.z;
+    let way = sky_direction(direction);
     let light = sky_light[0].rgb
         + sky_light[1].rgb * way.y + sky_light[2].rgb * way.z + sky_light[3].rgb * way.x
         + sky_light[4].rgb * (way.x * way.y) + sky_light[5].rgb * (way.y * way.z)
         + sky_light[6].rgb * (3.0 * way.z * way.z - 1.0)
         + sky_light[7].rgb * (way.x * way.z) + sky_light[8].rgb * (way.x * way.x - way.y * way.y);
-    return mix(vec3<f32>(1.0), clamp(light, vec3<f32>(0.0), vec3<f32>(SKY_LIMIT)), share);
+    return mix(vec3<f32>(1.0), clamp(light, vec3<f32>(SKY_LEAST), vec3<f32>(SKY_MOST)), SKY_SHARE * sky_share());
 }
 
-// The share of the sky that a surface mirrors, by the usual approximation: all of it when seen from the side, but for
-// what gets lost in a rough surface.
-fn mirrored_share(gloss: Gloss, normal: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
-    let strength = f32((lighting.lighting_flags >> LIGHTING_GLOSS_SHIFT) & 255u) / 255.0;
-    let beside = pow(1.0 - saturate1(dot(normal, to_eye)), 5.0);
-    let most = max(vec3<f32>(1.0 - gloss.roughness) * strength, gloss.colour);
-    return gloss.colour + (most - gloss.colour) * beside;
+// What the surface mirrors of the sky, the rougher the less clearly. This is what makes metal look like metal.
+fn mirrored_sky(gloss: Gloss, normal: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
+    let share = edge_share(gloss.colour, max(vec3<f32>(1.0 - gloss.roughness), gloss.colour), dot(normal, to_eye));
+    return energy_of(sky_seen(sky_direction(reflect(-to_eye, normal)), gloss.roughness)) * share * (gloss.reflections * sky_share());
 }
 
 fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
@@ -267,10 +289,12 @@ fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: 
     }
     (*sum).ambient += energy.ambient * reaching;
     if (facing > 0.0) {
-        let share = select(facing, pow(facing, TURNING_CONTRAST), LINEAR_LIGHT);
+        // The game darkens what turns away from a light by the colour it shows, and nature by its energy.
+        let plain = (lighting.lighting_flags & LIGHTING_PLAIN) != 0u;
+        let share = select(facing, pow(facing, DISPLAY_GAMMA), LINEAR_LIGHT && plain);
         (*sum).diffuse += energy.diffuse * reaching * share;
-        if (any(gloss.colour > vec3<f32>(0.0))) {
-            (*sum).highlight += energy.diffuse * LAMP_SHARE * reaching * facing * reflected_share(gloss, normal, to_light, -normalize(position));
+        if (gloss.highlights > 0.0) {
+            (*sum).highlight += energy.diffuse * reaching * facing * gloss.highlights * reflected_share(gloss, normal, to_light, -normalize(position));
         }
         if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u) {
             let highlight = max(dot(normal, normalize(to_light + eye)), 0.0);
@@ -326,8 +350,8 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     let size = length(surface.normal.xyz);
     let normal = select(vec3<f32>(0.0), surface.normal.xyz / size, size > 0.0) * surface.normal.w;
     sample_textures(input);
-    let gloss = gloss_at(normal);
-    var light = light_at(surface.view_position, normal, gloss);
+    let gloss = gloss_at(input, normal);
+    let light = light_at(surface.view_position, normal, gloss);
 
     let sources = lighting.material_sources;
     let fvf = draw.vertex_format;
@@ -337,26 +361,26 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     let emissive = material_color((sources >> 6u) & 3u, lighting.material_emissive, input.diffuse, input.specular, fvf);
 
     var lit = input;
+    let plain = (lighting.lighting_flags & LIGHTING_PLAIN) != 0u;
     var ambient_light = energy_of(lighting.global_ambient.rgb) + light.ambient;
     var lamp_light = light.diffuse;
     if (LINEAR_LIGHT) {
-        ambient_light *= AMBIENT_SHARE;
-        if (any(gloss.colour > vec3<f32>(0.0))) {
-            let to_eye = -normalize(surface.view_position);
-            let mirrored = light_of_sky(reflect(-to_eye, normal)) * mirrored_share(gloss, normal, to_eye);
-            light.highlight += ambient_light * mirrored * SKY_REFLECTED;
-        }
-        ambient_light *= light_of_sky(normal);
-        lamp_light *= LAMP_SHARE;
+        ambient_light *= light_of_sky(normal) * select(AMBIENT_SHARE, 1.0, plain);
+        // Bare metal reflects light instead of scattering it.
+        let metalness = lighting.finish.metalness;
+        lamp_light *= select(LAMP_SHARE * (1.0 - metalness * metalness), 1.0, plain);
         brightest = BRIGHTEST;
     }
     let energy = energy_of(emissive.rgb) + energy_of(ambient.rgb) * ambient_light + energy_of(diffuse.rgb) * lamp_light;
-    lit.diffuse = vec4<f32>(limited_light(colour_of(energy)), saturate1(diffuse.a));
-    lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
+    lit.diffuse = vec4<f32>(limited_light(colour_of(energy), plain), saturate1(diffuse.a));
+    lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular), plain), saturate1(specular.a));
     var colour = textured_pixel(lit);
-    if (any(light.highlight > vec3<f32>(0.0))) {
-        let highlight = min(light.highlight, vec3<f32>(HIGHLIGHT_LIMIT));
-        colour = vec4<f32>(colour_of(energy_of(colour.rgb) + highlight), colour.a);
+    if (LINEAR_LIGHT && !plain) {
+        var reflected = light.highlight;
+        if (gloss.reflections > 0.0) {
+            reflected += mirrored_sky(gloss, normal, -normalize(surface.view_position));
+        }
+        colour = vec4<f32>(pow(colour_of(energy_of(colour.rgb) + reflected), vec3<f32>(CONTRAST)), colour.a);
     }
     return finished_pixel(colour, lit);
 }

@@ -38,7 +38,6 @@ use liberty_game::common::OrientationMatrices;
 use liberty_game::common::SpaceObject;
 use liberty_game::common::ai::BehaviorManager;
 use liberty_game::common::ai::BehaviorManagerCameraView;
-use liberty_graphics::LightSelection;
 use liberty_platform::Log;
 use liberty_rendering::interop::RenderHost;
 use std::cell::Cell;
@@ -334,7 +333,6 @@ impl GameCamera for FirstPersonCamera {
                     nebula.as_ref(),
                     immersion,
                     all_light_kinds,
-                    LightSelection::METAL,
                 );
             }
             RenderHost::pipeline()

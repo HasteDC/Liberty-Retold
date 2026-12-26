@@ -1,6 +1,7 @@
 use liberty_files::profile::ProfileSection;
 use liberty_platform::{FogMode, Log, LogSeverity, VertexFormat};
 
+use crate::Surface;
 use crate::fixed_function::{
     BlendKey, BoundTexture, DepthStencilKey, DrawConstants, FixedFunctionConstants,
     FixedFunctionDevice, LightConstants, LightingConstants, OutputStates, PixelConstants,
@@ -69,8 +70,9 @@ pub(crate) struct FixedFunctionState {
     bound_samplers: [Option<(u64, wgpu::Sampler)>; STAGE_COUNT],
     texture_group: Option<TextureGroupKey>,
     light_selection: Option<LightSelection>,
-    /** How much of its lights the current draw reflects. */
-    gloss: u8,
+    /** What the current draw is lit as. */
+    surface: Surface,
+    reflects: bool,
 }
 
 impl FixedFunctionState {
@@ -105,7 +107,8 @@ impl FixedFunctionState {
             bound_samplers: std::array::from_fn(|_| None),
             texture_group: None,
             light_selection: None,
-            gloss: 0,
+            surface: Surface::Plain,
+            reflects: false,
         }
     }
 
@@ -346,20 +349,16 @@ impl FixedFunctionState {
         }
     }
 
-    /** Only the first pass of a material reflects lights, or its highlights would be drawn once for every pass. */
-    fn choose_gloss(&mut self) {
-        let first_pass = self.render.z_write_enable && !self.render.alpha_blend_enable;
-        let gloss = self
-            .light_selection
-            .filter(|_| first_pass && GraphicsSettings::highlights())
-            .map_or(0, |selection| selection.gloss);
-        let gloss = if self.material.rough {
-            gloss.min(LightSelection::STONE)
-        } else {
-            gloss
-        };
-        self.lighting_dirty |= gloss != self.gloss;
-        self.gloss = gloss;
+    /** Only the first pass of a material reflects light, or it would do so once for every pass. */
+    fn choose_surface(&mut self) {
+        let surface = self.light_selection.map_or(Surface::Plain, |selection| {
+            selection.surface.unwrap_or(self.material.surface)
+        });
+        let reflects = self.render.z_write_enable
+            && !self.render.alpha_blend_enable
+            && GraphicsSettings::highlights();
+        self.lighting_dirty |= (surface, reflects) != (self.surface, self.reflects);
+        (self.surface, self.reflects) = (surface, reflects);
     }
 
     fn prepare_listed_lights(&mut self, device: &GraphicsDevice) {
@@ -397,7 +396,7 @@ impl FixedFunctionState {
             && (vertex_format & VertexFormat::PositionKindMask) != VertexFormat::XyzRhw;
         if self.output.pixel_lighting {
             self.prepare_listed_lights(device);
-            self.choose_gloss();
+            self.choose_surface();
         }
         if self.transforms_dirty {
             self.write_transforms();
@@ -629,13 +628,18 @@ impl FixedFunctionState {
                     0
                 }
                 | (selection.group as u32) << LightingConstants::GROUP_SHIFT
-                | (self.gloss as u32) << LightingConstants::GLOSS_SHIFT
                 | (selection.sky as u32) << LightingConstants::SKY_SHIFT
         });
         constants.material_sources = (self.render.diffuse_material_source.0 & 3)
             | (self.render.ambient_material_source.0 & 3) << 2
             | (self.render.specular_material_source.0 & 3) << 4
             | (self.render.emissive_material_source.0 & 3) << 6;
+        if self.surface == Surface::Plain {
+            constants.flags |= LightingConstants::PLAIN;
+        }
+        if self.reflects {
+            constants.finish = self.surface.finish();
+        }
         self.functions()
             .write_constants(FixedFunctionConstants::LIGHTING_SLOT, &constants);
     }

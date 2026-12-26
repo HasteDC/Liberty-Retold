@@ -8,7 +8,7 @@ use liberty_engine::scene::EngineArchetype;
 use liberty_engine::scene::EngineInstance;
 use liberty_game::LinkedList;
 use liberty_game::common::ThornRenderType;
-use liberty_graphics::LightSelection;
+use liberty_graphics::Surface;
 use liberty_thorn::LightRgb;
 use std::any::Any;
 use std::cell::Cell;
@@ -83,9 +83,9 @@ pub trait SupportObject: Any {
     fn is_ambient_lit(&self) -> bool {
         support_object_is_ambient_lit(self)
     }
-    /** How much of its lights it reflects, as in LightSelection. */
-    fn gloss(&self) -> u8 {
-        LightSelection::FURNISHING
+    /** What it is made of, if its materials cannot tell. The light of a room is painted on its walls already. */
+    fn surface(&self) -> Option<Surface> {
+        Some(Surface::Plain)
     }
     fn set_floor_height(&self, height: f32) {
         support_object_set_floor_height(self, height)

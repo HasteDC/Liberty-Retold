@@ -1,7 +1,7 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::GpuContext;
-use crate::scene::{Adaptation, Bloom};
+use crate::scene::Bloom;
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
 
@@ -16,7 +16,6 @@ pub(crate) struct WorldImage {
     pub size: [u32; 2],
     pub anti_aliasing: AntiAliasing,
     /** What the tone curve turns around. */
-    pub adaptation: Adaptation,
     pub bloom: Bloom,
     /** Draws the image into the frame, with `group` bound. */
     pub pipeline: wgpu::RenderPipeline,
@@ -77,7 +76,6 @@ impl WorldImage {
         let depth = target("world depth", DEPTH_FORMAT, wgpu::TextureUsages::empty());
         let tone_curve = GraphicsSettings::linear_light() && format == HIGH_RANGE_FORMAT;
         let multisampled = anti_aliasing.samples() > 1;
-        let adaptation = Adaptation::new(context, &color, multisampled, tone_curve);
         let bloom = Bloom::new(
             context,
             &color,
@@ -86,21 +84,14 @@ impl WorldImage {
             [width, height],
             tone_curve,
         );
-        let (pipeline, group) = Self::frame_pass(
-            context,
-            &color,
-            &adaptation,
-            &bloom,
-            tone_curve,
-            anti_aliasing,
-        );
+        let (pipeline, group) =
+            Self::frame_pass(context, &color, &bloom, tone_curve, anti_aliasing);
         Some(WorldImage {
             color,
             depth,
             format,
             size,
             anti_aliasing,
-            adaptation,
             bloom,
             pipeline,
             group,
@@ -110,7 +101,6 @@ impl WorldImage {
     fn frame_pass(
         context: &GpuContext,
         color: &wgpu::TextureView,
-        adaptation: &Adaptation,
         bloom: &Bloom,
         tone_curve: bool,
         anti_aliasing: AntiAliasing,
@@ -133,16 +123,6 @@ impl WorldImage {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -151,7 +131,7 @@ impl WorldImage {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 3,
+                    binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
@@ -199,14 +179,10 @@ impl WorldImage {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: adaptation.brightness.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
                     resource: wgpu::BindingResource::TextureView(&bloom.view),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 3,
+                    binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],

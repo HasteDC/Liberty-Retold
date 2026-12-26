@@ -8,11 +8,13 @@ use liberty_platform::LightType;
 use crate::fixed_function::LightConstants;
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
-use crate::scene::{LightGrid, LightReach, ListedLight};
+use crate::scene::{LightGrid, LightReach, ListedLight, Surroundings};
 
 /** The buffers a pixel reads: the lights, the cells, the entries of the cells, the curves, what else there is to know
 of the scene, and the light of the sky. */
 const BUFFERS: usize = 6;
+const SKY_MAP: u32 = 6;
+const SKY_SAMPLER: u32 = 7;
 
 /** What colours are raised to for their energy, as in scene.wgsl. */
 const DISPLAY_GAMMA: f32 = 2.2;
@@ -43,6 +45,8 @@ pub(crate) struct SceneLights {
     lights: Vec<ListedLight>,
     scene: SceneConstants,
     sky_light: wgpu::Buffer,
+    /** The sky, if the device can bind it as well. */
+    maps: Option<(wgpu::TextureView, wgpu::Sampler)>,
     grid: LightGrid,
     constants: Vec<ListedLightConstants>,
     curves: Vec<f32>,
@@ -56,15 +60,28 @@ pub(crate) struct SceneLights {
 }
 
 impl SceneLights {
+    /** The textures a pixel reads: two for each stage, and the sky. */
+    pub const TEXTURES: u32 = 17;
+
     /** Whether the pixel shader of this device can read the buffers. */
     pub fn supported(context: &GpuContext) -> bool {
         context.device.limits().max_storage_buffers_per_shader_stage as usize >= BUFFERS
     }
 
-    pub fn new(context: &Rc<GpuContext>, sky_light: &wgpu::Buffer) -> Self {
+    pub fn new(context: &Rc<GpuContext>, surroundings: &Surroundings) -> Self {
         let device = &context.device;
-        let entries: [wgpu::BindGroupLayoutEntry; BUFFERS] =
-            std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
+        let maps = Self::binds_maps(context).then(|| {
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("sky"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            });
+            (surroundings.map.clone(), sampler)
+        });
+        let mut entries: Vec<wgpu::BindGroupLayoutEntry> = (0..BUFFERS)
+            .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding: binding as u32,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
@@ -73,7 +90,28 @@ impl SceneLights {
                     min_binding_size: None,
                 },
                 count: None,
-            });
+            })
+            .collect();
+        if maps.is_some() {
+            let map = |binding, ty| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty,
+                count: None,
+            };
+            entries.push(map(
+                SKY_MAP,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::Cube,
+                    multisampled: false,
+                },
+            ));
+            entries.push(map(
+                SKY_SAMPLER,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ));
+        }
         Self {
             context: context.clone(),
             layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -82,7 +120,8 @@ impl SceneLights {
             }),
             lights: Vec::new(),
             scene: SceneConstants::default(),
-            sky_light: sky_light.clone(),
+            sky_light: surroundings.light.clone(),
+            maps,
             grid: LightGrid::default(),
             constants: Vec::new(),
             curves: Vec::new(),
@@ -105,9 +144,18 @@ impl SceneLights {
         true
     }
 
-    /** What the scene shader has to know of the list and the grid. */
-    pub fn shader_constants() -> [(&'static str, f64); 9] {
-        [
+    /** Whether the device can bind the textures of the scene beside those of the stages. */
+    pub fn binds_maps(context: &GpuContext) -> bool {
+        context
+            .device
+            .limits()
+            .max_sampled_textures_per_shader_stage
+            >= Self::TEXTURES
+    }
+
+    /** What the scene shader has to know of the list, the grid and the maps. */
+    pub fn shader_constants(&self) -> Vec<(&'static str, f64)> {
+        let mut constants = vec![
             ("GRID_COLUMNS", LightGrid::COLUMNS as f64),
             ("GRID_ROWS", LightGrid::ROWS as f64),
             ("GRID_SLICES", LightGrid::SLICES as f64),
@@ -123,7 +171,11 @@ impl SceneLights {
                 "LINEAR_LIGHT",
                 GraphicsSettings::linear_light() as u32 as f64,
             ),
-        ]
+        ];
+        if self.maps.is_some() {
+            constants.push(("SKY_STEPS", Surroundings::STEPS as f64));
+        }
+        constants
     }
 
     /** Sets the lights as seen from a camera with this orientation. */
@@ -228,8 +280,8 @@ impl SceneLights {
                 .upload(device, values, alignment);
             (buffer, offset, NonZeroU64::new(values.len() as u64))
         });
-        let entries: [wgpu::BindGroupEntry; BUFFERS] =
-            std::array::from_fn(|binding| wgpu::BindGroupEntry {
+        let mut entries: Vec<wgpu::BindGroupEntry> = (0..BUFFERS)
+            .map(|binding| wgpu::BindGroupEntry {
                 binding: binding as u32,
                 resource: match written.get(binding) {
                     Some((buffer, offset, size)) => {
@@ -241,7 +293,18 @@ impl SceneLights {
                     }
                     None => self.sky_light.as_entire_binding(),
                 },
+            })
+            .collect();
+        if let Some((map, sampler)) = &self.maps {
+            entries.push(wgpu::BindGroupEntry {
+                binding: SKY_MAP,
+                resource: wgpu::BindingResource::TextureView(map),
             });
+            entries.push(wgpu::BindGroupEntry {
+                binding: SKY_SAMPLER,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            });
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scene lights"),
             layout: &self.layout,

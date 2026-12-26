@@ -97,6 +97,14 @@ struct LightData {
     spot: vec4<f32>,
 };
 
+// How the surface reflects light, for the scene shader. All 0 if it does not.
+struct Finish {
+    roughness: f32,
+    metalness: f32,
+    highlights: f32,
+    reflections: f32,
+};
+
 struct Lighting {
     lights: array<LightData, 8>,
     material_diffuse: vec4<f32>,
@@ -108,6 +116,7 @@ struct Lighting {
     light_count: u32,
     lighting_flags: u32,
     material_sources: u32,
+    finish: Finish,
 };
 
 struct StageData {

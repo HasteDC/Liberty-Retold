@@ -63,7 +63,7 @@ use liberty_game::common::ThornRenderType;
 use liberty_game::common::ThornScripts;
 use liberty_game::common::UniqueCacheString;
 use liberty_game::common::VisitState;
-use liberty_graphics::LightSelection;
+use liberty_graphics::Surface;
 use liberty_platform::Log;
 use liberty_platform::ends_with_ignore_case;
 use liberty_platform::eq_ignore_case;
@@ -748,8 +748,8 @@ impl SupportObject for CharacterObject {
     fn support_object_rc(&self) -> Rc<dyn SupportObject> {
         self.rc()
     }
-    fn gloss(&self) -> u8 {
-        LightSelection::CLOTH
+    fn surface(&self) -> Option<Surface> {
+        Some(Surface::Cloth)
     }
     fn set_floor_height(&self, height: f32) {
         if let Some(deformable) = self.get_deformable() {

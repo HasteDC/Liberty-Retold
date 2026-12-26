@@ -34,7 +34,6 @@ use liberty_game::common::IniReaderExtensionsTrait;
 use liberty_game::common::Universe;
 use liberty_game::common::UniverseZone;
 use liberty_graphics::BlendFactor;
-use liberty_graphics::LightSelection;
 use liberty_graphics::Material;
 use liberty_graphics::PipelineVertexBuffer;
 use liberty_graphics::VertexBufferDescription;
@@ -711,7 +710,6 @@ impl AsteroidField {
             nebula.as_ref(),
             fog_amount,
             true,
-            LightSelection::STONE,
         );
 
         let mut ambient = [0u8; 3];

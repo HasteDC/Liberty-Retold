@@ -3,7 +3,6 @@ pub(crate) struct ShaderCode;
 impl ShaderCode {
     pub fn load(file: &str) -> &'static str {
         match file {
-            "Adaptation" => include_str!("adaptation.wgsl"),
             "Bloom" => include_str!("bloom.wgsl"),
             "FixedFunction" => include_str!("fixed_function.wgsl"),
             "Replay" => concat!(
@@ -12,13 +11,50 @@ impl ShaderCode {
             ),
             "Scene" => concat!(
                 include_str!("fixed_function.wgsl"),
-                include_str!("scene.wgsl")
+                include_str!("scene.wgsl"),
+                include_str!("scene_maps.wgsl")
+            ),
+            "SceneWithoutMaps" => concat!(
+                include_str!("fixed_function.wgsl"),
+                include_str!("scene.wgsl"),
+                include_str!("scene_without_maps.wgsl")
             ),
             "Particles" => include_str!("particles.wgsl"),
             "Surroundings" => include_str!("surroundings.wgsl"),
             "Screen" => include_str!("screen.wgsl"),
             "World" => concat!(include_str!("screen.wgsl"), include_str!("world.wgsl")),
             _ => panic!("Liberty.Graphics has no shader {file}."),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ShaderCode;
+    use wgpu::naga;
+
+    /** Also covers the shaders that only some devices use. */
+    #[test]
+    fn every_shader_is_valid() {
+        for name in [
+            "Bloom",
+            "FixedFunction",
+            "Particles",
+            "Replay",
+            "Scene",
+            "SceneWithoutMaps",
+            "Screen",
+            "Surroundings",
+            "World",
+        ] {
+            let module = naga::front::wgsl::parse_str(ShaderCode::load(name))
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         }
     }
 }

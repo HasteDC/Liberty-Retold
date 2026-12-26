@@ -4,9 +4,12 @@ use crate::shaders::ShaderCode;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const WORKGROUP: u32 = 8;
-/** The most steps. The smallest one is a few pixels high, so that a light can spread over the whole picture. */
-const MOST_STEPS: u32 = 7;
-const SMALLEST: u32 = 6;
+/** The most steps, and the least height of the smallest one in pixels. */
+const MOST_STEPS: u32 = 8;
+const SMALLEST: u32 = 8;
+const STRENGTH: f64 = 0.3;
+/** How many pixels of a picture 1080 pixels high a light has to be large to glow in full. */
+const FULL_SIZE: u32 = 16;
 
 struct Dispatch {
     pipeline: wgpu::ComputePipeline,
@@ -89,14 +92,14 @@ impl Bloom {
     ) -> Self {
         let device = &context.device;
         let size = frame.map(|length| (length / 2).max(1));
-        let steps = (size[0].min(size[1]) / SMALLEST)
-            .max(1)
-            .ilog2()
-            .clamp(1, MOST_STEPS - 1)
-            + 1;
-        let steps = steps.min(size[0].min(size[1]).ilog2() + 1);
-        let (_, down) = Self::texture(context, size, steps);
-        let (_, up) = Self::texture(context, size, steps);
+        let least = size[0].min(size[1]);
+        let steps = ((least / SMALLEST).max(1).ilog2() + 1).min(MOST_STEPS);
+        // The step whose pixels are as large as a light has to be.
+        let full_size = (FULL_SIZE * frame[1] / 1080).max(2).ilog2() - 1;
+        let around = (full_size as usize).min(steps as usize - 1);
+        let (_, seen) = Self::texture(context, size, around as u32 + 1);
+        let (_, bright) = Self::texture(context, size, steps);
+        let (_, spread) = Self::texture(context, size, steps);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("bloom"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -107,7 +110,6 @@ impl Bloom {
             label: Some("Bloom"),
             source: wgpu::ShaderSource::Wgsl(ShaderCode::load("Bloom").into()),
         });
-        let constants = [("world_scale", scale as f64)];
         let pipeline = |entry_point, constants: &[(&str, f64)]| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry_point),
@@ -144,35 +146,54 @@ impl Bloom {
         let first = if multisampled {
             pipeline("first_samples_main", &[])
         } else {
-            pipeline("first_main", &constants)
+            pipeline("first_main", &[("world_scale", scale as f64)])
         };
-        let mut work = vec![dispatch(&first, 0, vec![view(0, world), view(1, &down[0])])];
         let shrink = pipeline("down_main", &[]);
-        for step in 1..down.len() {
+        let keep = pipeline("bright_main", &[("STRENGTH", STRENGTH / steps as f64)]);
+        let grow = pipeline("up_main", &[]);
+
+        let mut work = vec![dispatch(&first, 0, vec![view(0, world), view(1, &seen[0])])];
+        for step in 1..seen.len() {
             work.push(dispatch(
                 &shrink,
                 step,
-                vec![view(1, &down[step]), view(2, &down[step - 1]), smooth()],
+                vec![view(1, &seen[step]), view(2, &seen[step - 1]), smooth()],
             ));
         }
-        let grow = pipeline("up_main", &[]);
-        let last = down.len() - 1;
+        work.push(dispatch(
+            &keep,
+            0,
+            vec![
+                view(0, &seen[around]),
+                view(1, &bright[0]),
+                view(2, &seen[0]),
+                smooth(),
+            ],
+        ));
+        for step in 1..bright.len() {
+            work.push(dispatch(
+                &shrink,
+                step,
+                vec![view(1, &bright[step]), view(2, &bright[step - 1]), smooth()],
+            ));
+        }
+        let last = bright.len() - 1;
         for step in (0..last).rev() {
             // The smallest step is taken as it is.
-            let smaller = if step + 1 == last { &down } else { &up };
+            let smaller = if step + 1 == last { &bright } else { &spread };
             work.push(dispatch(
                 &grow,
                 step,
                 vec![
                     view(0, &smaller[step + 1]),
-                    view(1, &up[step]),
-                    view(2, &down[step]),
+                    view(1, &spread[step]),
+                    view(2, &bright[step]),
                     smooth(),
                 ],
             ));
         }
         Self {
-            view: if last == 0 { &down[0] } else { &up[0] }.clone(),
+            view: if last == 0 { &bright[0] } else { &spread[0] }.clone(),
             work,
         }
     }

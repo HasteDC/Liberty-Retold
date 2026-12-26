@@ -32,7 +32,7 @@ use liberty_game::common::ArchetypeShip;
 use liberty_game::common::CacheString;
 use liberty_game::common::CompoundInstances;
 use liberty_game::common::Csys;
-use liberty_graphics::LightSelection;
+use liberty_graphics::Surface;
 
 use glam::{Affine3, Mat3, Vec3};
 use liberty_game::common::EquipmentItem;
@@ -502,8 +502,8 @@ impl SupportObject for ShipObject {
     fn is_ambient_lit(&self) -> bool {
         false
     }
-    fn gloss(&self) -> u8 {
-        LightSelection::METAL
+    fn surface(&self) -> Option<Surface> {
+        None
     }
     fn update(&self, elapsed: f64) {
         if !Self::is_drawn() {

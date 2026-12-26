@@ -704,7 +704,6 @@ impl CurrentSystem {
         nebula: Option<&Rc<NebulaeNebula>>,
         immersion: f32,
         include_effect_lights: bool,
-        gloss: u8,
     ) {
         OpenGl::disable(GlCapability::Fog);
 
@@ -752,7 +751,7 @@ impl CurrentSystem {
                 LightSelection {
                     group: 0,
                     effects: include_effect_lights,
-                    gloss,
+                    surface: None,
                     sky: ((1.0 - immersion.clamp(0.0, 1.0)) * 255.0) as u8,
                 },
             );

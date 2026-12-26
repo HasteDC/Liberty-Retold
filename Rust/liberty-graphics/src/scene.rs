@@ -1,4 +1,3 @@
-mod adaptation;
 mod bloom;
 mod light_grid;
 mod light_selection;
@@ -7,7 +6,6 @@ mod replay;
 mod scene_lights;
 mod surroundings;
 
-pub(crate) use adaptation::*;
 pub(crate) use bloom::*;
 pub(crate) use light_grid::*;
 pub use light_selection::*;

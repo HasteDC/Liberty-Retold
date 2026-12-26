@@ -221,11 +221,15 @@ impl FixedFunctionDevice {
             .lights_pixels()
             .then(|| Surroundings::new(&context, &constants_layout, &textures_layout))
             .map(|surroundings| {
-                let lights = SceneLights::new(&context, &surroundings.light);
+                let lights = SceneLights::new(&context, &surroundings);
                 (surroundings, lights)
             })
             .map(|(surroundings, lights)| SceneShading {
-                module: shader("Scene"),
+                module: shader(if SceneLights::binds_maps(&context) {
+                    "Scene"
+                } else {
+                    "SceneWithoutMaps"
+                }),
                 pipeline_layout: gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("scene"),
                     bind_group_layouts: &[
@@ -820,15 +824,15 @@ impl FixedFunctionDevice {
         };
         self.layout(key.vertex_format);
         let buffers = self.layouts[&key.vertex_format].buffers();
-        let scene_constants = SceneLights::shader_constants();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
+        let scene_constants = scene.map(|scene| scene.lights.shader_constants());
         let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
             Some(scene) => (
                 &scene.module,
                 &scene.pipeline_layout,
                 "scene_vertex_main",
                 "scene_pixel_main",
-                scene_constants.as_slice(),
+                scene_constants.as_deref().unwrap_or_default(),
             ),
             None => (
                 &self.module,

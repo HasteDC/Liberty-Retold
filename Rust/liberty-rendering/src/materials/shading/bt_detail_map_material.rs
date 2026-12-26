@@ -51,10 +51,6 @@ impl MaterialBase for BtDetailMapMaterial {
 
     fn load_values(&self, reader: &MaterialReader) {
         load_lighting(self, reader);
-        // The game has detail maps on rock, ice and walls, but not on plating.
-        let mut material = self.base.material.get();
-        material.rough = true;
-        self.base.material.set(material);
         reader.texture("Dt", self.base.texture(DIFFUSE), true);
         reader.texture("Bt", self.base.texture(DETAIL), false);
     }

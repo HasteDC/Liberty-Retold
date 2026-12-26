@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::fixed_function::LightArray;
+use crate::surface::Finish;
 use glam::Vec4;
 
 #[repr(C)]
@@ -16,6 +17,8 @@ pub(crate) struct LightingConstants {
     pub light_count: u32,
     pub flags: u32,
     pub material_sources: u32,
+    /** How the surface reflects light, if it does. */
+    pub finish: Finish,
 }
 
 impl LightingConstants {
@@ -33,9 +36,9 @@ impl LightingConstants {
 
     pub const EFFECTS: u32 = 64;
 
+    pub const PLAIN: u32 = 128;
+
     pub const GROUP_SHIFT: u32 = 8;
 
-    pub const GLOSS_SHIFT: u32 = 16;
-
-    pub const SKY_SHIFT: u32 = 24;
+    pub const SKY_SHIFT: u32 = 16;
 }
