@@ -18,7 +18,7 @@ use crate::pipeline_options::PipelineOptions;
 use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
 use crate::text_painter::TextPainter;
 use crate::{
-    AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, LightSelection,
+    AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, LightSelection, Lighting,
     ListedLight, Material, ParticleForce, ParticleSprites, ParticleStart, PipelineIndexBuffer,
     PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat, PixelRectangle,
     RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
@@ -1128,11 +1128,16 @@ impl RenderPipeline {
             ));
             anti_aliasing = AntiAliasing::Off;
         }
+        let lighting = if self.supports_lighting(requested.lighting) {
+            requested.lighting
+        } else {
+            Lighting::Original
+        };
         if requested.width == 0
             || requested.height == 0
             || !self
                 .device
-                .create_targets(window, requested.width, requested.height, anti_aliasing)
+                .create_targets(window, width, height, anti_aliasing, lighting)
         {
             return false;
         }
@@ -1154,6 +1159,7 @@ impl RenderPipeline {
             buffer_count: 2,
             flip: !flip || requested.presentation_interval == 0,
             anti_aliasing,
+            lighting,
         };
         *made = self.buffers;
         self.buffers_created = true;
@@ -1207,6 +1213,10 @@ impl RenderPipeline {
     pub fn supports_anti_aliasing(&self, anti_aliasing: AntiAliasing) -> bool {
         self.device
             .supports(anti_aliasing, self.buffers.width, self.buffers.height)
+    }
+
+    pub fn supports_lighting(&self, lighting: Lighting) -> bool {
+        lighting == Lighting::Original || self.device.lights_pixels()
     }
 
     pub fn destroy_buffers(&mut self) {

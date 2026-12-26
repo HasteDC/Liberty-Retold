@@ -11,7 +11,6 @@ use crate::fixed_function::{
     PixelConstants, RasterizerKey, SamplerKey, TransformConstants,
 };
 use crate::graphics_device::GraphicsDevice;
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, next_resource_id};
 use crate::scene::SceneLights;
 use crate::shaders::ShaderCode;
@@ -200,9 +199,9 @@ impl FixedFunctionDevice {
             bind_group_layouts: &[Some(&constants_layout), Some(&textures_layout)],
             immediate_size: 0,
         });
-        let scene = GraphicsSettings::pixel_lighting()
+        let scene = device
+            .lights_pixels()
             .then(|| SceneLights::new(&context))
-            .flatten()
             .map(|lights| SceneShading {
                 module: shader("Scene"),
                 pipeline_layout: gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

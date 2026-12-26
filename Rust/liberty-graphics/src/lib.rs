@@ -14,6 +14,7 @@ mod fixed_function_state;
 mod graphics_device;
 mod graphics_settings;
 mod light;
+mod lighting;
 mod material;
 mod material_color_source;
 mod output_mode;
@@ -67,6 +68,7 @@ pub use draw_tracer::DrawTraceRef;
 pub use fill_mode::FillMode;
 pub(crate) use graphics_device::GraphicsDevice;
 pub use light::Light;
+pub use lighting::Lighting;
 pub use material::Material;
 pub use material_color_source::MaterialColorSource;
 pub use particles::{

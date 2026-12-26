@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use liberty_platform::interop::{HResult, Rect, user32};
 use liberty_platform::{GameWindow, Log, Rectangle, SurfaceTarget};
 
+use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder, RecorderRef, Viewport, next_resource_id};
 use crate::output_mode::OutputMode;
+use crate::scene::SceneLights;
 use crate::shaders::ShaderCode;
 use crate::world_image::WorldImage;
-use crate::{AntiAliasing, PixelRectangle};
+use crate::{AntiAliasing, Lighting, PixelRectangle};
 use glam::Vec4;
 
 pub(crate) const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -64,6 +66,7 @@ pub(crate) struct GraphicsDevice {
     depth_view: Option<wgpu::TextureView>,
     world: Option<WorldImage>,
     world_bound: bool,
+    lighting: Lighting,
 
     screen_module: wgpu::ShaderModule,
     present_layout: wgpu::BindGroupLayout,
@@ -372,6 +375,7 @@ impl GraphicsDevice {
             depth_view: None,
             world: None,
             world_bound: false,
+            lighting: Lighting::default(),
             screen_module,
             present_layout,
             present_pipeline_layout,
@@ -437,7 +441,7 @@ impl GraphicsDevice {
         let (samples, scale) = (anti_aliasing.samples(), anti_aliasing.scale());
         width * scale <= self.max_texture_size
             && height * scale <= self.max_texture_size
-            && WorldImage::format_for(&self.context, anti_aliasing).is_some()
+            && WorldImage::format_for(&self.context, anti_aliasing, Lighting::Original).is_some()
             && self
                 .context
                 .format_flags(DEPTH_FORMAT)
@@ -470,8 +474,10 @@ impl GraphicsDevice {
         width: u32,
         height: u32,
         anti_aliasing: AntiAliasing,
+        lighting: Lighting,
     ) -> bool {
         self.destroy_targets();
+        self.lighting = lighting;
         self.width = width;
         self.height = height;
 
@@ -515,7 +521,7 @@ impl GraphicsDevice {
         self.depth_view = Some(depth_texture.create_view(&wgpu::TextureViewDescriptor::default()));
         self.color_texture = Some(color_texture);
         self.depth_texture = Some(depth_texture);
-        self.world = WorldImage::new(&self.context, width, height, anti_aliasing);
+        self.world = WorldImage::new(&self.context, width, height, anti_aliasing, lighting);
 
         if target_window != 0 && !self.create_swap_chain(target_window) {
             self.destroy_targets();
@@ -539,9 +545,14 @@ impl GraphicsDevice {
         }
     }
 
-    /** Whether draws go into the world, and not into the frame. */
-    pub fn in_world(&self) -> bool {
-        self.world_bound
+    /** Whether the device can light the world the modern way, and the settings do not forbid it. */
+    pub fn lights_pixels(&self) -> bool {
+        GraphicsSettings::pixel_lighting() && SceneLights::supported(&self.context)
+    }
+
+    /** Whether draws go into the world, and are to be lit the modern way. */
+    pub fn in_modern_world(&self) -> bool {
+        self.world_bound && self.lighting == Lighting::Modern
     }
 
     pub fn end_world(&mut self) -> bool {

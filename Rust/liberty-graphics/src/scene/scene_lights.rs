@@ -40,12 +40,13 @@ pub(crate) struct SceneLights {
 }
 
 impl SceneLights {
-    /** None if the pixel shader of this device cannot read the buffers. */
-    pub fn new(context: &Rc<GpuContext>) -> Option<Self> {
+    /** Whether the pixel shader of this device can read the buffers. */
+    pub fn supported(context: &GpuContext) -> bool {
+        context.device.limits().max_storage_buffers_per_shader_stage as usize >= BUFFERS
+    }
+
+    pub fn new(context: &Rc<GpuContext>) -> Self {
         let device = &context.device;
-        if (device.limits().max_storage_buffers_per_shader_stage as usize) < BUFFERS {
-            return None;
-        }
         let entries: [wgpu::BindGroupLayoutEntry; BUFFERS] =
             std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
                 binding: binding as u32,
@@ -57,7 +58,7 @@ impl SceneLights {
                 },
                 count: None,
             });
-        Some(Self {
+        Self {
             context: context.clone(),
             layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("scene lights"),
@@ -70,7 +71,7 @@ impl SceneLights {
             built: None,
             written: None,
             cells: Self::use_cells(),
-        })
+        }
     }
 
     /** Tests can have every pixel look at all lights, which has to give the same picture. */

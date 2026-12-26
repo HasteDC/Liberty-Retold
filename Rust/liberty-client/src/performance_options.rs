@@ -33,7 +33,7 @@ use liberty_game::common::CensusWriter;
 use liberty_game::common::GamePaths;
 use liberty_game::common::RtcSlider;
 use liberty_game::common::StringId;
-use liberty_graphics::AntiAliasing;
+use liberty_graphics::{AntiAliasing, Lighting};
 use liberty_platform::WindowMode;
 use liberty_platform::latin1_bytes;
 use liberty_rendering::interop::RenderHost;
@@ -465,6 +465,10 @@ impl PerformanceOptions {
                         && let Some(anti_aliasing) = AntiAliasing::from_name(&ini.value())
                     {
                         display.anti_aliasing.set(anti_aliasing);
+                    } else if ini.is_value("lighting")
+                        && let Some(lighting) = Lighting::from_name(&ini.value())
+                    {
+                        display.lighting.set(lighting);
                     } else if ini.is_value("interface_layout") {
                         let width = if ini.value().trim().eq_ignore_ascii_case("boxed") {
                             InterfaceWidth::BOXED
@@ -507,6 +511,7 @@ impl PerformanceOptions {
         text += &format!("depth_bpp= {}\r\n", display.depth_bpp.get());
         text += &format!("window_mode= {}\r\n", display.window_mode.get().name());
         text += &format!("anti_aliasing= {}\r\n", display.anti_aliasing.get().name());
+        text += &format!("lighting= {}\r\n", display.lighting.get().name());
         let _ = FileSystem::write_all_bytes(&Self::get_path(file), &latin1_bytes(&text));
     }
     pub fn shutdown() {

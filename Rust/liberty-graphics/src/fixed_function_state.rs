@@ -302,7 +302,7 @@ impl FixedFunctionState {
 
     /** Whether the light on what is drawn now can be worked out for every pixel. */
     pub fn lights_pixels(&self, device: &GraphicsDevice) -> bool {
-        device.in_world()
+        device.in_modern_world()
             && self
                 .functions
                 .as_ref()

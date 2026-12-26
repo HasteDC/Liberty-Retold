@@ -1102,6 +1102,7 @@ mod tool {
                     buffer_count: 2,
                     flip: true,
                     anti_aliasing: world.unwrap_or_default(),
+                    lighting: Default::default(),
                 };
                 let mut pipeline = pipeline.borrow_mut();
                 assert!(

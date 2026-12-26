@@ -1345,6 +1345,10 @@ S 2477 SIMPLE
 S 2478 DETAILED
 S 2479 CONFINE TARGET MARKERS
 S 2480 Keep target brackets and off-screen arrows inside the interface width instead of the whole window.
+S 2490 LIGHTING
+S 2491 Chooses how light is drawn: modern lights every pixel by all lights that reach it, original looks as the game did in 2003.
+S 2492 MODERN
+S 2493 ORIGINAL
 S 2500 >>> Objective strings
 S 2501 (Optional)
 S 2502  

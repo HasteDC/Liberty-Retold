@@ -1,8 +1,8 @@
-use crate::AntiAliasing;
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::GpuContext;
 use crate::shaders::ShaderCode;
+use crate::{AntiAliasing, Lighting};
 
 const HIGH_RANGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -20,16 +20,18 @@ pub(crate) struct WorldImage {
 }
 
 impl WorldImage {
-    /** The best format this device can draw the world in with the anti-aliasing, if any. */
+    /** The best format this device can draw the world in with the anti-aliasing and the lighting, if any. */
     pub fn format_for(
         context: &GpuContext,
         anti_aliasing: AntiAliasing,
+        lighting: Lighting,
     ) -> Option<wgpu::TextureFormat> {
-        let formats: &[wgpu::TextureFormat] = if GraphicsSettings::high_range() {
-            &[HIGH_RANGE_FORMAT, COLOR_FORMAT]
-        } else {
-            &[COLOR_FORMAT]
-        };
+        let formats: &[wgpu::TextureFormat] =
+            if lighting == Lighting::Modern && GraphicsSettings::high_range() {
+                &[HIGH_RANGE_FORMAT, COLOR_FORMAT]
+            } else {
+                &[COLOR_FORMAT]
+            };
         formats.iter().copied().find(|format| {
             let flags = context.format_flags(*format);
             flags.contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
@@ -43,8 +45,9 @@ impl WorldImage {
         width: u32,
         height: u32,
         anti_aliasing: AntiAliasing,
+        lighting: Lighting,
     ) -> Option<WorldImage> {
-        let format = Self::format_for(context, anti_aliasing)?;
+        let format = Self::format_for(context, anti_aliasing, lighting)?;
         let scale = anti_aliasing.scale();
         let size = [width * scale, height * scale];
         let target = |label, format, usage| {
