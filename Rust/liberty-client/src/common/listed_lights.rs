@@ -5,6 +5,7 @@ use crate::common::EngineLightBase;
 use crate::common::GlowLights;
 use crate::common::Graph;
 use crate::common::GraphRange;
+use glam::Affine3;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_graphics::{LightSelection, ListedLight};
@@ -42,9 +43,10 @@ impl ListedLights {
                 .filter_map(|(light, group)| Self::listed(&*light, group, camera))
                 .chain(GlowLights::listed(glows, camera))
                 .collect();
-            RenderHost::pipeline()
-                .borrow_mut()
-                .list_lights(listed, camera.orientation());
+            RenderHost::pipeline().borrow_mut().list_lights(
+                listed,
+                Affine3::from_mat3_translation(camera.orientation(), camera.position()),
+            );
         }
     }
 

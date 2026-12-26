@@ -17,6 +17,7 @@ struct SceneVertex {
     @location(10) fog: vec2<f32>,
     @location(11) view_position: vec3<f32>,
     @location(12) normal: vec4<f32>,
+    @location(13) model_position: vec3<f32>,
 };
 
 struct Surface {
@@ -24,6 +25,8 @@ struct Surface {
     @location(11) view_position: vec3<f32>,
     // The direction, and the length the normal had at the vertices: a scaled object is lit by both.
     @location(12) normal: vec4<f32>,
+    // In the space of the model, in metres.
+    @location(13) model_position: vec3<f32>,
 };
 
 // What the lights add up to at a point.
@@ -31,7 +34,7 @@ struct Light {
     ambient: vec3<f32>,
     diffuse: vec3<f32>,
     specular: vec3<f32>,
-    // The highlights of materials that reflect the lights, which the game did not have.
+    // The highlights of materials that reflect the lights, which the game did not have. Always energy.
     highlight: vec3<f32>,
 };
 
@@ -54,18 +57,33 @@ struct ListedLight {
     padding: u32,
 };
 
+// Whose light the maps of scene_maps.wgsl are of, as ShadowConstants in sun_shadows.rs.
+struct ShadowData {
+    // From the space of the camera to that of the sun, whose last axis is the way its light goes.
+    sun_from_view: mat4x4<f32>,
+    // For each map its middle, half its width and its radius, and the nearest and farthest distance from the sun.
+    maps: array<vec4<f32>, 4>,
+    distances: array<vec4<f32>, 4>,
+    // The nearest planets, seen from the camera, with their radii.
+    planets: array<vec4<f32>, 2>,
+    // The listed light that is the sun.
+    sun: u32,
+    count: u32,
+};
+
 // What holds for the whole scene.
 struct SceneData {
     // The columns of the turn from the space of the camera to that of the sky.
     sky_from_view: array<vec4<f32>, 3>,
+    shadows: ShadowData,
 };
 
 // Set in lighting_flags beside the LIGHTING flags: whether the listed lights shine on this draw, whether those of
 // effects do too, and from LIGHTING_GROUP_SHIFT on the group of the lights that do.
 const LIGHTING_LISTED: u32 = 32u;
 const LIGHTING_EFFECTS: u32 = 64u;
-// Whether the draw is lit as softly as the game lit it, as planets and the painted walls of rooms.
-const LIGHTING_PLAIN: u32 = 128u;
+// Whether the draw is lit as the game lit it, as planets, glass and the painted walls of rooms.
+const LIGHTING_BY_THE_GAME: u32 = 128u;
 const LIGHTING_GROUP_SHIFT: u32 = 8u;
 // How much its light from all sides has the colours of the sky, from 0 to 255.
 const LIGHTING_SKY_SHIFT: u32 = 16u;
@@ -81,6 +99,9 @@ override EVERY_GROUP: u32;
 // Whether light adds up by its energy, as it does in nature, and shines brighter than white.
 override LINEAR_LIGHT: bool;
 
+// Whether it does so for this draw.
+var<private> linear_light: bool;
+
 // Colours are kept as the display shows them, which is their energy to the power of 1 / DISPLAY_GAMMA. Multiplying
 // two such colours multiplies their energies too, so that only sums have to be made of the energy itself.
 const DISPLAY_GAMMA: f32 = 2.2;
@@ -91,14 +112,17 @@ const AMBIENT_SHARE: f32 = 0.8;
 const LAMP_SHARE: f32 = 2.0;
 const CONTRAST: f32 = 1.12;
 // Light on a surface is kept as it is up to LIGHT_KNEE, and gets no brighter than LIGHT_LIMIT. Some lamps are many
-// times brighter than white, made at a time when that was as good as white. Where light is painted on already, it is
-// not to get brighter than white.
+// times brighter than white, made at a time when that was as good as white.
 const LIGHT_KNEE: f32 = 0.8;
 const LIGHT_LIMIT: f32 = 1.6;
 // How much smoother than its surroundings a brighter place of a texture is taken to be: plating shines, and grime,
 // joints and markings do not.
 const SHINE_CONTRAST: f32 = 2.0;
 const GRIME_ROUGHNESS: f32 = 0.3;
+const SMOOTHEST: f32 = 0.08;
+// Metal is never quite even. This also hides that the textures repeat.
+const UNEVENNESS: f32 = 0.4;
+const UNEVEN_PER_METRE: f32 = 0.35;
 // How much of the light from all sides comes from where the sky is bright and in its colours, and how far it goes.
 const SKY_SHARE: f32 = 0.6;
 const SKY_LEAST: f32 = 0.3;
@@ -128,28 +152,45 @@ fn scene_vertex_main(input: VertexInput) -> SceneVertex {
         vertex.position, vertex.diffuse, vertex.specular,
         vertex.texture0, vertex.texture1, vertex.texture2, vertex.texture3,
         vertex.texture4, vertex.texture5, vertex.texture6, vertex.texture7,
-        vertex.fog, position, vec4<f32>(direction, select(size, 1.0, normalized)));
+        vertex.fog, position, vec4<f32>(direction, select(size, 1.0, normalized)), input.position.xyz);
 }
 
-fn energy_of(colour: vec3<f32>) -> vec3<f32> {
-    if (!LINEAR_LIGHT) {
-        return colour;
-    }
+fn to_energy(colour: vec3<f32>) -> vec3<f32> {
     return pow(max(colour, vec3<f32>(0.0)), vec3<f32>(DISPLAY_GAMMA));
 }
 
-fn colour_of(energy: vec3<f32>) -> vec3<f32> {
-    if (!LINEAR_LIGHT) {
-        return energy;
-    }
+fn to_colour(energy: vec3<f32>) -> vec3<f32> {
     return pow(energy, vec3<f32>(1.0 / DISPLAY_GAMMA));
 }
 
-fn limited_light(colour: vec3<f32>, plain: bool) -> vec3<f32> {
-    if (!LINEAR_LIGHT) {
+// What light and colours add up as in this draw.
+fn energy_of(colour: vec3<f32>) -> vec3<f32> {
+    if (!linear_light) {
+        return colour;
+    }
+    return to_energy(colour);
+}
+
+fn colour_of(energy: vec3<f32>) -> vec3<f32> {
+    if (!linear_light) {
+        return energy;
+    }
+    return to_colour(energy);
+}
+
+// The same of a listed light, whose colours are energy already if light adds up that way.
+fn listed_energy_of(colour: vec4<f32>) -> vec3<f32> {
+    if (LINEAR_LIGHT && !linear_light) {
+        return to_colour(colour.rgb);
+    }
+    return colour.rgb;
+}
+
+fn limited_light(colour: vec3<f32>) -> vec3<f32> {
+    if (!linear_light) {
         return saturate3(colour);
     }
-    let room = select(LIGHT_LIMIT, 1.0, plain) - LIGHT_KNEE;
+    let room = LIGHT_LIMIT - LIGHT_KNEE;
     let over = max(colour - LIGHT_KNEE, vec3<f32>(0.0));
     return min(colour, vec3<f32>(LIGHT_KNEE)) + room * (1.0 - exp(-over / room));
 }
@@ -177,12 +218,37 @@ fn luminance(colour: vec3<f32>) -> f32 {
     return dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
+fn random_at(place: vec3<f32>) -> f32 {
+    return fract(sin(dot(place, vec3<f32>(127.1, 311.7, 74.7))) * 43758.547);
+}
+
+// Smooth noise between 0 and 1.
+fn noise_at(place: vec3<f32>) -> f32 {
+    let corner = floor(place);
+    let within = place - corner;
+    let share = within * within * (3.0 - 2.0 * within);
+    var sides: vec2<f32>;
+    for (var side = 0; side < 2; side++) {
+        let near = corner + vec3<f32>(0.0, 0.0, f32(side));
+        let low = mix(random_at(near), random_at(near + vec3<f32>(1.0, 0.0, 0.0)), share.x);
+        let high = mix(random_at(near + vec3<f32>(0.0, 1.0, 0.0)), random_at(near + vec3<f32>(1.0, 1.0, 0.0)), share.x);
+        let value = mix(low, high, share.y);
+        if (side == 0) {
+            sides.x = value;
+        } else {
+            sides.y = value;
+        }
+    }
+    return mix(sides.x, sides.y, share.z);
+}
+
 // Where a surface bends within a pixel, its highlight is spread as much as the pixel sees of it, or it would flicker.
-fn gloss_at(input: PixelInput, normal: vec3<f32>) -> Gloss {
+fn gloss_at(input: PixelInput, surface: Surface, normal: vec3<f32>) -> Gloss {
     let finish = lighting.finish;
     let average = textureSampleBias(texture2d0, sampler0, stage_coordinates(pixel.stages[0], input.texture0).xy, 4.0).rgb;
     let along_x = dpdx(normal);
     let along_y = dpdy(normal);
+    let apart = length(fwidth(surface.model_position));
     if (finish.highlights + finish.reflections == 0.0) {
         return Gloss(vec3<f32>(0.0), 1.0, 0.0, 0.0);
     }
@@ -190,11 +256,13 @@ fn gloss_at(input: PixelInput, normal: vec3<f32>) -> Gloss {
     let painted = select(vec3<f32>(0.5), texels[0].rgb, textured);
     let brightness = luminance(painted);
     let stands_out = select(0.0, brightness - luminance(average), textured);
-    let shine = saturate1(0.5 + stands_out * SHINE_CONTRAST) * saturate1(brightness * 3.0);
+    // From afar the unevenness is finer than a pixel, and evens out.
+    let uneven = mix(1.0, 0.4 + 1.2 * noise_at(surface.model_position * UNEVEN_PER_METRE), UNEVENNESS * saturate1(1.5 - apart));
+    let shine = saturate1(0.5 + stands_out * SHINE_CONTRAST) * saturate1(brightness * 3.0) * uneven;
     let bend = min(dot(along_x, along_x) + dot(along_y, along_y), 0.2);
-    let roughness = min(finish.roughness + (1.0 - shine) * GRIME_ROUGHNESS, 1.0);
+    let roughness = clamp(finish.roughness + (1.0 - shine) * GRIME_ROUGHNESS, SMOOTHEST, 1.0);
     return Gloss(
-        mix(vec3<f32>(0.04), energy_of(painted), finish.metalness),
+        mix(vec3<f32>(0.04), to_energy(painted), finish.metalness),
         sqrt(sqrt(min(pow(roughness, 4.0) + bend, 1.0))),
         finish.highlights * shine,
         finish.reflections * shine);
@@ -240,7 +308,7 @@ fn light_of_sky(direction: vec3<f32>) -> vec3<f32> {
 // What the surface mirrors of the sky, the rougher the less clearly. This is what makes metal look like metal.
 fn mirrored_sky(gloss: Gloss, normal: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
     let share = edge_share(gloss.colour, max(vec3<f32>(1.0 - gloss.roughness), gloss.colour), dot(normal, to_eye));
-    return energy_of(sky_seen(sky_direction(reflect(-to_eye, normal)), gloss.roughness)) * share * (gloss.reflections * sky_share());
+    return to_energy(sky_seen(sky_direction(reflect(-to_eye, normal)), gloss.roughness)) * share * (gloss.reflections * sky_share());
 }
 
 fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
@@ -254,8 +322,23 @@ fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
     return 1.0;
 }
 
+// The share of the light of the sun that gets past the planets. It is dusk near the edge of their shadow.
+fn passing_planets(position: vec3<f32>, to_light: vec3<f32>) -> f32 {
+    var share = 1.0;
+    for (var index = 0u; index < 2u; index++) {
+        let planet = scene.shadows.planets[index];
+        let offset = planet.xyz - position;
+        let along = dot(offset, to_light);
+        if (along > 0.0) {
+            let beside = length(offset - to_light * along);
+            share *= smoothstep(planet.w * 0.97, planet.w * 1.01, beside);
+        }
+    }
+    return share;
+}
+
 // Adds a light, whose colours are given as energy. One with a curve shines from its position, even if it is directional.
-fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>, gloss: Gloss) {
+fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>, gloss: Gloss, is_sun: bool) {
     let kind = u32(light.position.w);
     let shines_around = any(energy.ambient > vec3<f32>(0.0));
     var to_light = -light.direction.xyz;
@@ -283,18 +366,19 @@ fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: 
         if (curve != 0u) {
             reaching *= curve_value(curve, distance / range);
         }
-        if (LINEAR_LIGHT) {
+        if (linear_light) {
             reaching = pow(reaching, DISPLAY_GAMMA);
         }
     }
     (*sum).ambient += energy.ambient * reaching;
     if (facing > 0.0) {
-        // The game darkens what turns away from a light by the colour it shows, and nature by its energy.
-        let plain = (lighting.lighting_flags & LIGHTING_PLAIN) != 0u;
-        let share = select(facing, pow(facing, DISPLAY_GAMMA), LINEAR_LIGHT && plain);
-        (*sum).diffuse += energy.diffuse * reaching * share;
+        if (is_sun) {
+            reaching *= passing_planets(position, to_light) * sun_reaching(position, normal, facing);
+        }
+        (*sum).diffuse += energy.diffuse * reaching * facing;
         if (gloss.highlights > 0.0) {
-            (*sum).highlight += energy.diffuse * reaching * facing * gloss.highlights * reflected_share(gloss, normal, to_light, -normalize(position));
+            let shining = energy.highlight * select(pow(reaching, DISPLAY_GAMMA), reaching, linear_light);
+            (*sum).highlight += shining * facing * gloss.highlights * reflected_share(gloss, normal, to_light, -normalize(position));
         }
         if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u) {
             let highlight = max(dot(normal, normalize(to_light + eye)), 0.0);
@@ -324,8 +408,8 @@ fn add_cell(sum: ptr<function, Light>, cell: u32, position: vec3<f32>, normal: v
         let lit = listed_lights[index].group;
         if ((lit == group || lit == EVERY_GROUP) && (effects || listed_lights[index].from_effect == 0u)) {
             let light = listed_lights[index].light;
-            let energy = Light(light.ambient.rgb, light.diffuse.rgb, light.specular.rgb, vec3<f32>(0.0));
-            add_light(sum, light, energy, listed_lights[index].curve, position, normal, eye, gloss);
+            let energy = Light(listed_energy_of(light.ambient), listed_energy_of(light.diffuse), listed_energy_of(light.specular), light.diffuse.rgb);
+            add_light(sum, light, energy, listed_lights[index].curve, position, normal, eye, gloss, linear_light && index == scene.shadows.sun);
         }
     }
 }
@@ -335,8 +419,8 @@ fn light_at(position: vec3<f32>, normal: vec3<f32>, gloss: Gloss) -> Light {
     var sum = Light(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     for (var index = 0u; index < lighting.light_count; index++) {
         let light = lighting.lights[index];
-        let energy = Light(energy_of(light.ambient.rgb), energy_of(light.diffuse.rgb), energy_of(light.specular.rgb), vec3<f32>(0.0));
-        add_light(&sum, light, energy, 0u, position, normal, eye, gloss);
+        let energy = Light(energy_of(light.ambient.rgb), energy_of(light.diffuse.rgb), energy_of(light.specular.rgb), to_energy(light.diffuse.rgb));
+        add_light(&sum, light, energy, 0u, position, normal, eye, gloss, false);
     }
     if ((lighting.lighting_flags & LIGHTING_LISTED) != 0u) {
         add_cell(&sum, GRID_COLUMNS * GRID_ROWS * GRID_SLICES, position, normal, eye, gloss);
@@ -347,10 +431,11 @@ fn light_at(position: vec3<f32>, normal: vec3<f32>, gloss: Gloss) -> Light {
 
 @fragment
 fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f32> {
+    linear_light = LINEAR_LIGHT && (lighting.lighting_flags & LIGHTING_BY_THE_GAME) == 0u;
     let size = length(surface.normal.xyz);
     let normal = select(vec3<f32>(0.0), surface.normal.xyz / size, size > 0.0) * surface.normal.w;
     sample_textures(input);
-    let gloss = gloss_at(input, normal);
+    let gloss = gloss_at(input, surface, normal);
     let light = light_at(surface.view_position, normal, gloss);
 
     let sources = lighting.material_sources;
@@ -361,26 +446,27 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     let emissive = material_color((sources >> 6u) & 3u, lighting.material_emissive, input.diffuse, input.specular, fvf);
 
     var lit = input;
-    let plain = (lighting.lighting_flags & LIGHTING_PLAIN) != 0u;
     var ambient_light = energy_of(lighting.global_ambient.rgb) + light.ambient;
     var lamp_light = light.diffuse;
-    if (LINEAR_LIGHT) {
-        ambient_light *= light_of_sky(normal) * select(AMBIENT_SHARE, 1.0, plain);
+    if (linear_light) {
+        ambient_light *= light_of_sky(normal) * AMBIENT_SHARE;
         // Bare metal reflects light instead of scattering it.
-        let metalness = lighting.finish.metalness;
-        lamp_light *= select(LAMP_SHARE * (1.0 - metalness * metalness), 1.0, plain);
+        lamp_light *= LAMP_SHARE * (1.0 - lighting.finish.metalness * lighting.finish.metalness);
         brightest = BRIGHTEST;
     }
     let energy = energy_of(emissive.rgb) + energy_of(ambient.rgb) * ambient_light + energy_of(diffuse.rgb) * lamp_light;
-    lit.diffuse = vec4<f32>(limited_light(colour_of(energy), plain), saturate1(diffuse.a));
-    lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular), plain), saturate1(specular.a));
+    lit.diffuse = vec4<f32>(limited_light(colour_of(energy)), saturate1(diffuse.a));
+    lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
     var colour = textured_pixel(lit);
-    if (LINEAR_LIGHT && !plain) {
-        var reflected = light.highlight;
-        if (gloss.reflections > 0.0) {
-            reflected += mirrored_sky(gloss, normal, -normalize(surface.view_position));
-        }
-        colour = vec4<f32>(pow(colour_of(energy_of(colour.rgb) + reflected), vec3<f32>(CONTRAST)), colour.a);
+    var reflected = light.highlight;
+    if (gloss.reflections > 0.0) {
+        reflected += mirrored_sky(gloss, normal, -normalize(surface.view_position));
+    }
+    if (any(reflected > vec3<f32>(0.0))) {
+        colour = vec4<f32>(to_colour(to_energy(colour.rgb) + reflected), colour.a);
+    }
+    if (linear_light) {
+        colour = vec4<f32>(pow(colour.rgb, vec3<f32>(CONTRAST)), colour.a);
     }
     return finished_pixel(colour, lit);
 }

@@ -36,7 +36,7 @@ impl LightingConstants {
 
     pub const EFFECTS: u32 = 64;
 
-    pub const PLAIN: u32 = 128;
+    pub const LIT_BY_THE_GAME: u32 = 128;
 
     pub const GROUP_SHIFT: u32 = 8;
 

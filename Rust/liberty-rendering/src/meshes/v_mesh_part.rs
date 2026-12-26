@@ -1,10 +1,12 @@
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 
 use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::meshes::VMeshRef;
 use liberty_engine::scene::EngineInstanceRef;
 use liberty_files::utf::UtfEntry;
+use liberty_graphics::{PipelineTexture, ShadowPart, ShadowReach};
 use liberty_graphics::{RenderPipelineRef, VertexBufferDescription};
 use liberty_platform::{Log, VertexFormat};
 
@@ -174,6 +176,49 @@ impl MeshPart for VMeshPart {
 
     fn as_mesh(self: Rc<Self>) -> Option<Rc<dyn IMesh>> {
         Some(self)
+    }
+
+    /** What is solid is drawn at once, whatever its materials. */
+    fn throw_shadow(&self, pipeline: &RenderPipelineRef, place: &Affine3, reach: ShadowReach) {
+        let (Some(mesh), Some((vertices, indices))) = (self.mesh(), self.get_buffers()) else {
+            return;
+        };
+        let throw = |range: Range<u32>, holes: Option<&PipelineTexture>| {
+            if !range.is_empty() {
+                let part = ShadowPart {
+                    primitives: mesh.data().primitive_type(),
+                    vertices: &vertices.handle,
+                    indices: &indices.handle,
+                    base_vertex: vertices.base_vertex,
+                    first: range.start.wrapping_add(indices.base_index),
+                    count: range.len() as u32,
+                    holes,
+                };
+                pipeline.borrow_mut().throw_shadow(reach, place, &part);
+            }
+        };
+        let materials = mesh.materials();
+        let mut solid = 0..0u32;
+        for index in 0..self.mesh_reference.group_count as usize {
+            let group = self.mesh_reference.start_group as usize + index;
+            let end = solid.end + mesh.data().groups()[group].index_count as u32;
+            let material = materials[group].as_ref();
+            let is_solid = material.is_some_and(|material| {
+                !material.is_translucent() && !material.base().alpha_blend.get()
+            });
+            if is_solid && !material.is_some_and(|material| material.base().alpha_test.get()) {
+                solid.end = end;
+                continue;
+            }
+            throw(solid.clone(), None);
+            if is_solid
+                && let Some(texture) = material.and_then(|material| material.diffuse_texture())
+            {
+                throw(solid.end..end, Some(&texture.frame().texture()));
+            }
+            solid = end..end;
+        }
+        throw(solid, None);
     }
 
     fn render(

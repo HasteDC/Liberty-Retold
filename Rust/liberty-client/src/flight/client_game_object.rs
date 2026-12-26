@@ -84,6 +84,7 @@ use liberty_game::common::SystemId;
 use liberty_game::server::DestroyType;
 use liberty_game::server::ObjectCollisionInfo;
 use liberty_game::server::space::ShipRequest;
+use liberty_graphics::Surface;
 use liberty_platform::Log;
 use liberty_rendering::interop::RenderHost;
 use liberty_rendering::materials::MaterialBase;
@@ -715,6 +716,7 @@ pub fn client_game_object_set_lights<This: ClientGameObject + ?Sized>(
         zone.as_ref(),
         base.zone_immersion.get(),
         all_light_kinds,
+        r#type.is_planetary().then_some(Surface::Plain),
     );
 }
 

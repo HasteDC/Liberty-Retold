@@ -2,19 +2,21 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat3, Mat4, Vec3, Vec4, Vec4Swizzles};
+use glam::{Affine3, Mat3, Mat4, Vec3, Vec4, Vec4Swizzles};
 use liberty_platform::LightType;
 
 use crate::fixed_function::LightConstants;
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
-use crate::scene::{LightGrid, LightReach, ListedLight, Surroundings};
+use crate::scene::{LightGrid, LightReach, ListedLight, ShadowConstants, SunShadows, Surroundings};
 
 /** The buffers a pixel reads: the lights, the cells, the entries of the cells, the curves, what else there is to know
 of the scene, and the light of the sky. */
 const BUFFERS: usize = 6;
 const SKY_MAP: u32 = 6;
 const SKY_SAMPLER: u32 = 7;
+const SHADOW_MAPS: u32 = 8;
+const SHADOW_SAMPLER: u32 = 9;
 
 /** What colours are raised to for their energy, as in scene.wgsl. */
 const DISPLAY_GAMMA: f32 = 2.2;
@@ -32,10 +34,18 @@ struct ListedLightConstants {
 
 /** What the scene shader has to know once for the whole scene. */
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct SceneConstants {
     /** The columns of the turn from the space of the camera to that of the sky. */
     sky_from_view: [Vec4; 3],
+    shadows: ShadowConstants,
+}
+
+struct SceneMaps {
+    sky: wgpu::TextureView,
+    sky_sampler: wgpu::Sampler,
+    shadows: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
 }
 
 /** The lights of the scene, sorted into the cells of the view for the scene shader. */
@@ -45,8 +55,11 @@ pub(crate) struct SceneLights {
     lights: Vec<ListedLight>,
     scene: SceneConstants,
     sky_light: wgpu::Buffer,
-    /** The sky, if the device can bind it as well. */
-    maps: Option<(wgpu::TextureView, wgpu::Sampler)>,
+    camera: Affine3,
+    /** Where the sun was in the world when shadows were last thrown. */
+    last_sun: Option<Vec3>,
+    /** The sky and the shadows of the sun, if the device can bind them as well. */
+    maps: Option<SceneMaps>,
     grid: LightGrid,
     constants: Vec<ListedLightConstants>,
     curves: Vec<f32>,
@@ -60,25 +73,38 @@ pub(crate) struct SceneLights {
 }
 
 impl SceneLights {
-    /** The textures a pixel reads: two for each stage, and the sky. */
-    pub const TEXTURES: u32 = 17;
+    /** The textures a pixel reads: two for each stage, the sky and the shadows. */
+    pub const TEXTURES: u32 = 18;
+    /** A light that shines farther than this can be a sun. */
+    const SUN_RANGE: f32 = 10000.0;
 
     /** Whether the pixel shader of this device can read the buffers. */
     pub fn supported(context: &GpuContext) -> bool {
         context.device.limits().max_storage_buffers_per_shader_stage as usize >= BUFFERS
     }
 
-    pub fn new(context: &Rc<GpuContext>, surroundings: &Surroundings) -> Self {
+    pub fn new(
+        context: &Rc<GpuContext>,
+        surroundings: &Surroundings,
+        shadows: &SunShadows,
+    ) -> Self {
         let device = &context.device;
         let maps = Self::binds_maps(context).then(|| {
-            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("sky"),
+            let smooth = wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
-            });
-            (surroundings.map.clone(), sampler)
+            };
+            SceneMaps {
+                sky: surroundings.map.clone(),
+                sky_sampler: device.create_sampler(&smooth),
+                shadows: shadows.maps.clone(),
+                shadow_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                    compare: Some(wgpu::CompareFunction::LessEqual),
+                    ..smooth
+                }),
+            }
         });
         let mut entries: Vec<wgpu::BindGroupLayoutEntry> = (0..BUFFERS)
             .map(|binding| wgpu::BindGroupLayoutEntry {
@@ -111,6 +137,18 @@ impl SceneLights {
                 SKY_SAMPLER,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             ));
+            entries.push(map(
+                SHADOW_MAPS,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+            ));
+            entries.push(map(
+                SHADOW_SAMPLER,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+            ));
         }
         Self {
             context: context.clone(),
@@ -119,7 +157,12 @@ impl SceneLights {
                 entries: &entries,
             }),
             lights: Vec::new(),
-            scene: SceneConstants::default(),
+            scene: SceneConstants {
+                sky_from_view: [Vec4::ZERO; 3],
+                shadows: ShadowConstants::NONE,
+            },
+            camera: Affine3::IDENTITY,
+            last_sun: None,
             sky_light: surroundings.light.clone(),
             maps,
             grid: LightGrid::default(),
@@ -178,18 +221,69 @@ impl SceneLights {
         constants
     }
 
-    /** Sets the lights as seen from a camera with this orientation. */
-    pub fn set_lights(&mut self, lights: Vec<ListedLight>, orientation: Mat3) {
+    /** Sets the lights as seen from a camera, which is given by its place and orientation. */
+    pub fn set_lights(&mut self, lights: Vec<ListedLight>, camera: Affine3) {
         // The space of the camera and that of the sky both have their z axis the other way round.
         let mirror = Mat3::from_diagonal(Vec3::new(1.0, 1.0, -1.0));
-        let sky_from_view = mirror * orientation * mirror;
-        self.scene.sky_from_view = [
-            sky_from_view.x_axis.extend(0.0),
-            sky_from_view.y_axis.extend(0.0),
-            sky_from_view.z_axis.extend(0.0),
-        ];
+        let sky_from_view = mirror * camera.matrix3 * mirror;
+        self.scene = SceneConstants {
+            sky_from_view: [
+                sky_from_view.x_axis.extend(0.0),
+                sky_from_view.y_axis.extend(0.0),
+                sky_from_view.z_axis.extend(0.0),
+            ],
+            shadows: ShadowConstants::NONE,
+        };
+        self.camera = camera;
         self.lights = lights;
         self.built = None;
+    }
+
+    pub fn camera(&self) -> Affine3 {
+        self.camera
+    }
+
+    /** The light that throws the shadows, with its place seen from the camera: the brightest one that shines far. Of two
+    that are about as bright, it stays the one it was. */
+    pub fn sun(&mut self) -> Option<(usize, Vec3)> {
+        const STAYS_LONGER: f32 = 1.3;
+        const SAME_PLACE: f32 = 100.0;
+        let camera = self.camera;
+        let in_world = |place: Vec3| camera.transform_point3(Vec3::new(place.x, place.y, -place.z));
+        let (index, place, _) = self
+            .lights
+            .iter()
+            .enumerate()
+            .filter(|(_, listed)| !listed.from_effect && listed.light.range > Self::SUN_RANGE)
+            .map(|(index, listed)| {
+                let place = listed.light.position;
+                let was_it = self
+                    .last_sun
+                    .is_some_and(|last| last.distance(in_world(place)) < SAME_PLACE);
+                let preference = if was_it { STAYS_LONGER } else { 1.0 };
+                (index, place, Self::brightness(listed) * preference)
+            })
+            .filter(|(_, _, brightness)| *brightness > 0.0)
+            .max_by(|(_, _, one), (_, _, other)| one.total_cmp(other))?;
+        self.last_sun = Some(in_world(place));
+        Some((index, place))
+    }
+
+    /** How bright a light is for the player. */
+    fn brightness(listed: &ListedLight) -> f32 {
+        let share = listed.light.position.length() / listed.light.range;
+        if share >= 1.0 {
+            return 0.0;
+        }
+        let reaching = listed.curve.as_ref().map_or(1.0, |curve| {
+            curve[(share * ListedLight::CURVE_STEPS as f32) as usize]
+        });
+        listed.light.diffuse.xyz().element_sum() * reaching
+    }
+
+    pub fn set_shadows(&mut self, shadows: ShadowConstants) {
+        self.scene.shadows = shadows;
+        self.written = None;
     }
 
     /** Sorts the lights into cells for draws with this projection and view, unless they are already. */
@@ -295,15 +389,24 @@ impl SceneLights {
                 },
             })
             .collect();
-        if let Some((map, sampler)) = &self.maps {
-            entries.push(wgpu::BindGroupEntry {
-                binding: SKY_MAP,
-                resource: wgpu::BindingResource::TextureView(map),
-            });
-            entries.push(wgpu::BindGroupEntry {
-                binding: SKY_SAMPLER,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            });
+        if let Some(maps) = &self.maps {
+            for (binding, resource) in [
+                (SKY_MAP, wgpu::BindingResource::TextureView(&maps.sky)),
+                (
+                    SKY_SAMPLER,
+                    wgpu::BindingResource::Sampler(&maps.sky_sampler),
+                ),
+                (
+                    SHADOW_MAPS,
+                    wgpu::BindingResource::TextureView(&maps.shadows),
+                ),
+                (
+                    SHADOW_SAMPLER,
+                    wgpu::BindingResource::Sampler(&maps.shadow_sampler),
+                ),
+            ] {
+                entries.push(wgpu::BindGroupEntry { binding, resource });
+            }
         }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scene lights"),

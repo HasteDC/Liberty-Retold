@@ -16,6 +16,7 @@ use crate::interop::{DrawCall, Viewport};
 use crate::particles::ParticleSystem;
 use crate::pipeline_options::PipelineOptions;
 use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
+use crate::scene::{PartShape, ShadowPart, ShadowReach};
 use crate::text_painter::TextPainter;
 use crate::{
     AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, LightSelection, Lighting,
@@ -23,7 +24,7 @@ use crate::{
     PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat, PixelRectangle,
     RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
 };
-use glam::{Mat3, Mat4, Vec4};
+use glam::{Affine3, Mat4, Vec3, Vec4};
 
 pub type RenderPipelineRef = Rc<RefCell<RenderPipeline>>;
 
@@ -926,10 +927,10 @@ impl RenderPipeline {
         self.buffers_created && self.state.lights_pixels(&self.device)
     }
 
-    /** Sets the lights of the scene as seen from its camera, and the orientation of that camera. */
-    pub fn list_lights(&mut self, lights: Vec<ListedLight>, orientation: Mat3) {
+    /** Sets the lights of the scene as seen from its camera, and the place and orientation of that camera. */
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>, camera: Affine3) {
         if self.takes_listed_lights() {
-            self.state.list_lights(lights, orientation);
+            self.state.list_lights(lights, camera);
         }
     }
 
@@ -943,6 +944,64 @@ impl RenderPipeline {
     /** Returns whether the light could be worked out. If not, it can be tried again later. */
     pub fn end_surroundings(&mut self) -> bool {
         self.state.end_surroundings(&self.device)
+    }
+
+    /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`.
+    `planets` are the places of the nearest ones, seen from the camera, and their radii. Returns whether there is a
+    sun, and the pipeline can do so. */
+    pub fn begin_shadows(&mut self, planets: &[(Vec3, f32)]) -> bool {
+        let submission = self.submission();
+        self.takes_listed_lights()
+            && self.view_space_lights()
+            && self.state.begin_shadows(submission, planets)
+    }
+
+    /** Where something at a place seen from the camera throws its shadow, if the player can see it. */
+    pub fn shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        self.state.shadow_reach(place, radius)
+    }
+
+    /** Has a part throw its shadow. `place` turns and moves it into the space of the camera. */
+    pub fn throw_shadow(&mut self, reach: ShadowReach, place: &Affine3, part: &ShadowPart<'_>) {
+        let topology = match part.primitives {
+            PrimitiveType::TriangleList => wgpu::PrimitiveTopology::TriangleList,
+            PrimitiveType::TriangleStrip => wgpu::PrimitiveTopology::TriangleStrip,
+            _ => return,
+        };
+        let submission = self.submission();
+        let (vertices, indices) = (part.vertices.resource(), part.indices.resource());
+        let (Some(vertices), Some(indices)) = (vertices.as_ref(), indices.as_ref()) else {
+            return;
+        };
+        if part.first as u64 + part.count as u64 > indices.count() as u64 {
+            return;
+        }
+        vertices.mark_used(submission);
+        indices.mark_used(submission);
+        let picture = part.holes.map(PipelineTexture::resource);
+        let holes = picture.as_ref().and_then(|texture| {
+            let texture = texture.as_ref()?;
+            Some((texture.id(), texture.view()?))
+        });
+        let shape = PartShape {
+            holes: holes.map_or(0, |(id, _)| id),
+            vertices: vertices.id(),
+            indices: indices.id(),
+            first: part.first,
+            count: part.count,
+            base_vertex: part.base_vertex as i32,
+            ..PartShape::default()
+        };
+        let parts = self.state.shadow_parts(vertices.vertex_format(), topology);
+        if let Some((shadows, layout)) = parts {
+            let buffers = [vertices.buffer(), indices.buffer()];
+            let holes = holes.map(|(_, view)| view);
+            shadows.throw(reach, place, shape, &layout, buffers, holes);
+        }
+    }
+
+    pub fn end_shadows(&mut self) {
+        self.state.end_shadows(&self.device);
     }
 
     /** Has light come evenly from all sides again. */

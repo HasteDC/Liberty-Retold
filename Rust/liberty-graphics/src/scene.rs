@@ -4,6 +4,9 @@ mod light_selection;
 mod listed_light;
 mod replay;
 mod scene_lights;
+mod shadow_part;
+mod sun_shadows;
+mod sun_view;
 mod surroundings;
 
 pub(crate) use bloom::*;
@@ -12,4 +15,8 @@ pub use light_selection::*;
 pub use listed_light::*;
 pub(crate) use replay::*;
 pub(crate) use scene_lights::*;
+pub use shadow_part::*;
+pub use sun_shadows::ShadowReach;
+pub(crate) use sun_shadows::*;
+pub(crate) use sun_view::*;
 pub(crate) use surroundings::*;

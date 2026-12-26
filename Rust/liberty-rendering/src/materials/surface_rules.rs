@@ -9,8 +9,8 @@ impl SurfaceRules {
         ("nomad", Surface::Organic),
         ("rock", Surface::Rock),
         ("asteroid", Surface::Rock),
-        ("ast_ice", Surface::Ice),
         ("_ice", Surface::Ice),
+        ("ast_", Surface::Rock),
         ("metal", Surface::Metal),
         ("steel", Surface::Metal),
         ("chrome", Surface::Metal),
@@ -23,10 +23,11 @@ impl SurfaceRules {
 
     pub fn surface_of(type_name: &str, name: &str) -> Surface {
         let by_type = match type_name {
-            "SinglePassMaterial" | "SinglePassTwoMaterial" | "GlassMaterial" => Surface::Paint,
-            "DcDtEtMaterial" | "EcEtMaterial" | "EcEtTwoMaterial" => Surface::Emissive,
+            "SinglePassMaterial" | "SinglePassTwoMaterial" => Surface::Paint,
+            "DcDtEt" | "EcEt" | "EcEtTwo" => Surface::Emissive,
             // Only rock, ice and what the Nomads grow have a detail map in space.
             "BtDetailMapMaterial" | "BtDetailMapTwoMaterial" => Surface::Rock,
+            "GlassMaterial" => return Surface::Glass,
             "NomadMaterial" => return Surface::Organic,
             _ => return Surface::Plain,
         };
@@ -35,5 +36,49 @@ impl SurfaceRules {
             .iter()
             .find(|(part, _)| name.contains(part))
             .map_or(by_type, |&(_, surface)| surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SurfaceRules;
+    use crate::materials::MaterialTypes;
+    use liberty_graphics::Surface;
+
+    fn surface_of(type_name: &str, name: &str) -> Surface {
+        let material = MaterialTypes::create(type_name).expect("the type exists");
+        SurfaceRules::surface_of(material.type_name(), name)
+    }
+
+    #[test]
+    fn hulls_are_painted_whatever_their_type() {
+        for type_name in [
+            "DcDt",
+            "DcDtTwo",
+            "DcDtEc",
+            "DcDtEcTwo",
+            "DcDtOcOt",
+            "DcDtOcOtTwo",
+            "DcDtEcOcOt",
+            "DcDtEcOcOtTwo",
+        ] {
+            assert_eq!(surface_of(type_name, "li_hull"), Surface::Paint);
+            assert_eq!(surface_of(type_name, "li_metal_01"), Surface::Metal);
+        }
+    }
+
+    #[test]
+    fn the_type_tells_the_rest() {
+        for type_name in ["DcDtEt", "EcEt", "EcEtTwo"] {
+            assert_eq!(surface_of(type_name, "windows"), Surface::Emissive);
+        }
+        for type_name in ["BtDetailMapMaterial", "BtDetailMapTwoMaterial"] {
+            assert_eq!(surface_of(type_name, "detailmap_b"), Surface::Rock);
+        }
+        assert_eq!(surface_of("HighGlassMaterial", "x"), Surface::Glass);
+        assert_eq!(surface_of("NomadMaterial", "x"), Surface::Organic);
+        for type_name in ["DetailMapMaterial", "AtmosphereMaterial", "Nebula"] {
+            assert_eq!(surface_of(type_name, "planet_metal"), Surface::Plain);
+        }
     }
 }

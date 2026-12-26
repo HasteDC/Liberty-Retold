@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::scene::EngineInstanceRef;
-use liberty_graphics::RenderPipelineRef;
+use liberty_graphics::{RenderPipelineRef, ShadowReach};
 
 use crate::materials::{DrawOptions, MaterialRef};
 use crate::meshes::{IMesh, RenderOptions};
@@ -45,6 +45,9 @@ pub trait MeshPart: Any {
     fn instance_mesh(self: Rc<Self>, _instance: &EngineInstanceRef) -> Option<Rc<dyn IMesh>> {
         self.as_mesh()
     }
+
+    /** Has the part throw its shadow. `place` turns and moves it into the space of the camera. */
+    fn throw_shadow(&self, _pipeline: &RenderPipelineRef, _place: &Affine3, _reach: ShadowReach) {}
 
     #[doc(hidden)]
     fn render(

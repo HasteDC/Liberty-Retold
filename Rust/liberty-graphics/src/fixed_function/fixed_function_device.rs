@@ -12,7 +12,7 @@ use crate::fixed_function::{
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, next_resource_id};
-use crate::scene::{KeptDraw, ReplayKey, SceneLights, Surroundings};
+use crate::scene::{KeptDraw, ReplayKey, SceneLights, SunShadows, Surroundings};
 use crate::shaders::ShaderCode;
 use crate::{
     BlendFactor, BlendOperation, CompareFunction, CullMode, FillMode, StencilOperation,
@@ -65,8 +65,8 @@ pub(crate) struct BoundTexture {
 }
 
 pub(crate) struct VertexLayout {
-    stride: u64,
-    vertex: Vec<wgpu::VertexAttribute>,
+    pub stride: u64,
+    pub vertex: Vec<wgpu::VertexAttribute>,
     defaults: Vec<wgpu::VertexAttribute>,
 }
 
@@ -115,6 +115,7 @@ pub(crate) type TextureGroupKey = (
 pub(crate) struct SceneShading {
     pub lights: SceneLights,
     pub surroundings: Surroundings,
+    pub shadows: SunShadows,
     module: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
 }
@@ -219,12 +220,13 @@ impl FixedFunctionDevice {
         });
         let scene = device
             .lights_pixels()
-            .then(|| Surroundings::new(&context, &constants_layout, &textures_layout))
-            .map(|surroundings| {
-                let lights = SceneLights::new(&context, &surroundings);
-                (surroundings, lights)
+            .then(|| {
+                let surroundings = Surroundings::new(&context, &constants_layout, &textures_layout);
+                let shadows = SunShadows::new(&context);
+                let lights = SceneLights::new(&context, &surroundings, &shadows);
+                (surroundings, shadows, lights)
             })
-            .map(|(surroundings, lights)| SceneShading {
+            .map(|(surroundings, shadows, lights)| SceneShading {
                 module: shader(if SceneLights::binds_maps(&context) {
                     "Scene"
                 } else {
@@ -241,6 +243,7 @@ impl FixedFunctionDevice {
                 }),
                 lights,
                 surroundings,
+                shadows,
             });
 
         let mut values = vec![0u8; DEFAULTS_SIZE as usize];

@@ -21,6 +21,7 @@ impl ShaderCode {
             ),
             "Particles" => include_str!("particles.wgsl"),
             "Surroundings" => include_str!("surroundings.wgsl"),
+            "Shadow" => include_str!("shadow.wgsl"),
             "Screen" => include_str!("screen.wgsl"),
             "World" => concat!(include_str!("screen.wgsl"), include_str!("world.wgsl")),
             _ => panic!("Liberty.Graphics has no shader {file}."),
@@ -44,6 +45,7 @@ mod tests {
             "Scene",
             "SceneWithoutMaps",
             "Screen",
+            "Shadow",
             "Surroundings",
             "World",
         ] {

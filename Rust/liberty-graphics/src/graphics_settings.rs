@@ -50,6 +50,11 @@ impl GraphicsSettings {
         Self::linear_light() && Self::number("Surroundings", 1) != 0
     }
 
+    /** Whether things stand in the light of the sun. */
+    pub fn shadows() -> bool {
+        Self::linear_light() && Self::number("Shadows", 1) != 0
+    }
+
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

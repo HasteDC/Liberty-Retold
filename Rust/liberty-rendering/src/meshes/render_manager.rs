@@ -176,15 +176,8 @@ impl RenderManager {
                     lod = render_archetype.current_lod.get();
                 }
             } else if options.lod == LodMode::Relative {
-                let pane = camera.pane();
-                let half_width = ((pane.right - pane.left + 1) / 2) as f32;
-                let horizontal_projection_constant = camera.horizontal_projection_constant();
-                let z_near = camera.z_near();
-                let zoom_corrected_distance =
-                    half_width / (z_near * horizontal_projection_constant) / max_scale
-                        * depth
-                        * lod_fraction;
-                lod = render_archetype.level_at(zoom_corrected_distance);
+                lod = render_archetype
+                    .level_at(Self::zoom(camera) / max_scale * depth * lod_fraction);
             } else if level_count > 0 {
                 lod = 0;
             }
@@ -230,6 +223,40 @@ impl RenderManager {
             }
         }
         visibility
+    }
+
+    /** How much nearer things look than they are. */
+    fn zoom(camera: &dyn IRenderCamera) -> f32 {
+        let pane = camera.pane();
+        let half_width = ((pane.right - pane.left + 1) / 2) as f32;
+        half_width / (camera.z_near() * camera.horizontal_projection_constant())
+    }
+
+    /** Has an instance and its children throw shadows, as detailed as the camera would see them. */
+    pub fn throw_shadow(&self, camera: &dyn IRenderCamera, instance: Option<&EngineInstanceRef>) {
+        let Some(instance) = EngineInstance::live(instance) else {
+            return;
+        };
+        self.throw_part_shadow(&camera.inverse_transform(), Self::zoom(camera), &instance);
+    }
+
+    fn throw_part_shadow(&self, to_camera: &Affine3, zoom: f32, instance: &EngineInstanceRef) {
+        let place = *to_camera * instance.transform();
+        let (radius, center) = instance.get_bounding_sphere(false);
+        let center = place.transform_point3(center);
+        let reach = self.pipeline.borrow_mut().shadow_reach(center, radius);
+        if let Some(reach) = reach
+            && let Some(render_archetype) = Self::find(Some(instance.archetype()))
+        {
+            let lod = render_archetype.level_at(zoom * center.z.abs());
+            if lod >= 0 {
+                let level = render_archetype.levels.borrow()[lod as usize].clone();
+                level.throw_shadow(&self.pipeline, &place, reach);
+            }
+        }
+        for child in instance.children() {
+            self.throw_part_shadow(to_camera, zoom, &child);
+        }
     }
 
     fn visibility_of(value: i32) -> Visibility {

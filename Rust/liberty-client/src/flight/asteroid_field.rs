@@ -710,6 +710,7 @@ impl AsteroidField {
             nebula.as_ref(),
             fog_amount,
             true,
+            None,
         );
 
         let mut ambient = [0u8; 3];

@@ -10,12 +10,13 @@ use crate::fixed_function::{
 use crate::graphics_device::GraphicsDevice;
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawCall, Viewport};
+use crate::scene::{PartLayout, ShadowConstants, ShadowReach, SunShadows};
 use crate::state_tables::StateTables;
 use crate::{
     CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
     PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates, TextureFilter,
 };
-use glam::{Mat3, Mat4, Vec4};
+use glam::{Affine3, Mat4, Vec3, Vec4};
 
 const STAGE_COUNT: usize = RenderPipeline::STAGE_COUNT;
 const ALL_STAGES: u32 = (1u32 << STAGE_COUNT) - 1;
@@ -316,9 +317,9 @@ impl FixedFunctionState {
                 .is_some_and(|functions| functions.scene.is_some())
     }
 
-    pub fn list_lights(&mut self, lights: Vec<ListedLight>, orientation: Mat3) {
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>, camera: Affine3) {
         if let Some(scene) = &mut self.functions().scene {
-            scene.lights.set_lights(lights, orientation);
+            scene.lights.set_lights(lights, camera);
         }
     }
 
@@ -342,6 +343,60 @@ impl FixedFunctionState {
         }
     }
 
+    pub fn begin_shadows(&mut self, submission: u64, planets: &[(Vec3, f32)]) -> bool {
+        let Some(scene) = &mut self.functions().scene else {
+            return false;
+        };
+        let Some(sun) = scene.lights.sun() else {
+            return false;
+        };
+        let camera = scene.lights.camera();
+        let shadows = scene.shadows.begin(submission, sun, &camera, planets);
+        if let Some(shadows) = shadows {
+            scene.lights.set_shadows(shadows);
+        }
+        shadows.is_some()
+    }
+
+    pub fn shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        let scene = self.functions().scene.as_ref()?;
+        scene.shadows.reach(place, radius)
+    }
+
+    /** The shadows, and where parts whose vertices have this format have what is needed for them. */
+    pub fn shadow_parts(
+        &mut self,
+        format: VertexFormat,
+        topology: wgpu::PrimitiveTopology,
+    ) -> Option<(&mut SunShadows, PartLayout)> {
+        const POSITION: u32 = 0;
+        const TEXTURE: u32 = 4;
+        let functions = self.functions();
+        let layout = functions.layout(format);
+        let at = |location| {
+            let mut attributes = layout.vertex.iter();
+            attributes
+                .find(|attribute| attribute.shader_location == location)
+                .copied()
+        };
+        let layout = PartLayout {
+            format,
+            topology,
+            stride: layout.stride,
+            position: at(POSITION)?,
+            texture: at(TEXTURE),
+        };
+        Some((&mut functions.scene.as_mut()?.shadows, layout))
+    }
+
+    pub fn end_shadows(&mut self, device: &GraphicsDevice) {
+        if let Some(scene) = &mut self.functions().scene
+            && !scene.shadows.end(&mut device.recorder().borrow_mut())
+        {
+            scene.lights.set_shadows(ShadowConstants::NONE);
+        }
+    }
+
     pub fn select_listed_lights(&mut self, selection: Option<LightSelection>) {
         if self.light_selection != selection {
             self.light_selection = selection;
@@ -349,14 +404,18 @@ impl FixedFunctionState {
         }
     }
 
-    /** Only the first pass of a material reflects light, or it would do so once for every pass. */
+    /** Only one pass of a material reflects light, or it would do so once for every pass: the solid one, and of glass
+    the outside, which is drawn over its inside. */
     fn choose_surface(&mut self) {
         let surface = self.light_selection.map_or(Surface::Plain, |selection| {
             selection.surface.unwrap_or(self.material.surface)
         });
-        let reflects = self.render.z_write_enable
-            && !self.render.alpha_blend_enable
-            && GraphicsSettings::highlights();
+        let blended = self.render.alpha_blend_enable;
+        let is_reflecting_pass = match surface {
+            Surface::Glass => blended,
+            _ => self.render.z_write_enable && !blended,
+        };
+        let reflects = is_reflecting_pass && GraphicsSettings::highlights();
         self.lighting_dirty |= (surface, reflects) != (self.surface, self.reflects);
         (self.surface, self.reflects) = (surface, reflects);
     }
@@ -634,8 +693,8 @@ impl FixedFunctionState {
             | (self.render.ambient_material_source.0 & 3) << 2
             | (self.render.specular_material_source.0 & 3) << 4
             | (self.render.emissive_material_source.0 & 3) << 6;
-        if self.surface == Surface::Plain {
-            constants.flags |= LightingConstants::PLAIN;
+        if self.surface.is_lit_by_the_game() {
+            constants.flags |= LightingConstants::LIT_BY_THE_GAME;
         }
         if self.reflects {
             constants.finish = self.surface.finish();
