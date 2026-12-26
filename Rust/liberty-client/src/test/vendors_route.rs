@@ -195,7 +195,7 @@ impl VendorsRoute {
         TestDriver::report(&format!("in the {place}"));
         Self::settle(&format!("the {place} did not settle")).await;
     }
-    async fn enter(place: &str) {
+    pub async fn enter(place: &str) {
         Self::settle(&format!("the base did not settle before the {place}")).await;
         if Self::is_in(place) {
             return;

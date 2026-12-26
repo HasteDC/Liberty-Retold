@@ -81,6 +81,7 @@ mod pick_route;
 #[cfg(feature = "testing")]
 mod room_check;
 #[cfg(feature = "testing")]
+mod room_scenes_route;
 mod route_steps;
 #[cfg(feature = "testing")]
 mod session_leaks;
@@ -200,6 +201,7 @@ pub use pick_route::*;
 #[cfg(feature = "testing")]
 pub use room_check::*;
 #[cfg(feature = "testing")]
+pub use room_scenes_route::*;
 pub use route_steps::*;
 #[cfg(feature = "testing")]
 pub use session_leaks::*;
