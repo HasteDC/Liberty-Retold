@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec4Swizzles};
+use glam::{Mat4, Vec4, Vec4Swizzles};
 use liberty_platform::LightType;
 
 use crate::fixed_function::LightConstants;
@@ -12,6 +12,9 @@ use crate::scene::{LightGrid, LightReach, ListedLight};
 
 /** The buffers a pixel reads: the lights, the cells, the entries of the cells, and the curves. */
 const BUFFERS: usize = 4;
+
+/** What colours are raised to for their energy, as in scene.wgsl. */
+const DISPLAY_GAMMA: f32 = 2.2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -37,6 +40,8 @@ pub(crate) struct SceneLights {
     /** The submission the buffers were written for, and their bind group. */
     written: Option<(u64, u64, wgpu::BindGroup)>,
     cells: bool,
+    /** Whether the lights add up by their energy. */
+    linear: bool,
 }
 
 impl SceneLights {
@@ -71,6 +76,7 @@ impl SceneLights {
             built: None,
             written: None,
             cells: Self::use_cells(),
+            linear: GraphicsSettings::linear_light(),
         }
     }
 
@@ -87,7 +93,7 @@ impl SceneLights {
     }
 
     /** What the scene shader has to know of the list and the grid. */
-    pub fn shader_constants() -> [(&'static str, f64); 8] {
+    pub fn shader_constants() -> [(&'static str, f64); 9] {
         [
             ("GRID_COLUMNS", LightGrid::COLUMNS as f64),
             ("GRID_ROWS", LightGrid::ROWS as f64),
@@ -99,6 +105,7 @@ impl SceneLights {
             ),
             ("CURVE_STEPS", ListedLight::CURVE_STEPS as f64),
             ("LIGHT_REACH", ListedLight::REACH as f64),
+            ("EVERY_GROUP", ListedLight::EVERY_GROUP as f64),
             (
                 "LINEAR_LIGHT",
                 GraphicsSettings::linear_light() as u32 as f64,
@@ -147,8 +154,14 @@ impl SceneLights {
                     curves.len() - 1
                 }) + 1
             });
+            let mut light = LightConstants::new(&listed.light, view);
+            if self.linear {
+                for color in [&mut light.ambient, &mut light.diffuse, &mut light.specular] {
+                    *color = color.max(Vec4::ZERO).powf(DISPLAY_GAMMA);
+                }
+            }
             self.constants.push(ListedLightConstants {
-                light: LightConstants::new(&listed.light, view),
+                light,
                 group: listed.group as u32,
                 from_effect: listed.from_effect as u32,
                 curve: curve as u32,

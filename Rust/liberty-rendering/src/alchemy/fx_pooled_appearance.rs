@@ -1,11 +1,13 @@
 use std::cell::{Cell, OnceCell};
 use std::marker::PhantomData;
 
+use glam::Vec3;
 use liberty_graphics::ParticleStart;
 
 use super::{
-    AlchemyRenderer, FxAppearance, FxCardParticles, FxMath, FxNode, FxParticle, FxParticleChain,
-    FxParticleKind, FxParticleMotion, FxSphere,
+    AlchemyRenderer, FxAppearance, FxCardParticles, FxGlowSum, FxMath, FxNode, FxParticle,
+    FxParticleChain, FxParticleKind, FxParticleMotion, FxSphere, FxTextureInfo,
+    FxTexturedProperties,
 };
 
 /** A radius that is in view from everywhere. */
@@ -160,6 +162,50 @@ impl<TParticle: FxParticleKind> FxPooledAppearance<TParticle> {
                 self.advance_particles(node, &renderer, seconds);
             }
         }
+    }
+
+    /** Calls for a few particles with the share of its life each has behind it and where it is, in the space of the
+    appearance. */
+    pub fn sample(&self, renderer: &AlchemyRenderer, most: usize, mut work: impl FnMut(f32, Vec3)) {
+        if let Some(card) = self.on_card() {
+            card.sample(most, work);
+            return;
+        }
+        let pool = TParticle::pool(renderer).borrow();
+        let step = (self.particle_count() as usize / most).max(1);
+        let mut particle = self.particles.head();
+        let mut index = 0;
+        while let Some(slot) = particle {
+            let entry = pool.particle(slot);
+            if index % step == 0 && index / step < most {
+                work(entry.age * entry.inverse_life_span, entry.motion.position);
+            }
+            index += 1;
+            particle = entry.next;
+        }
+    }
+
+    /** Adds the light of the sprites of the particles, whose area depends on their age. */
+    pub fn add_glow(
+        &self,
+        node: &FxNode,
+        properties: &FxTexturedProperties,
+        texture: &FxTextureInfo,
+        area: impl Fn(f32) -> f32,
+        sum: &mut FxGlowSum,
+    ) {
+        const SAMPLES: usize = 4;
+        let texture = texture.frame().texture().glow();
+        let parameter = node.parameter.get();
+        let world = node.world.get();
+        let count = self.particle_count() as usize;
+        let each = count as f32 / count.min(SAMPLES) as f32;
+        self.sample(&node.renderer(), SAMPLES, |age, position| {
+            let alpha = properties.alpha.sample(parameter, age).clamp(0.0, 1.0);
+            let color = Vec3::from(properties.color.sample(parameter, age)) * alpha;
+            let position = world.transform_point3(position);
+            sum.add(each, position, color, &texture, area(age));
+        });
     }
 
     pub fn advance_particles(&self, node: &FxNode, renderer: &AlchemyRenderer, seconds: f32) {

@@ -33,7 +33,7 @@ struct Light {
     specular: vec3<f32>,
 };
 
-// A light of the whole scene. The grid divides the view into cells, each with the lights that reach it.
+// A light of the whole scene, whose colours are energy already. The grid divides the view into cells, each with the lights that reach it.
 struct ListedLight {
     light: LightData,
     group: u32,
@@ -55,6 +55,7 @@ override GRID_FIRST_DEPTH: f32;
 override GRID_SLICES_PER_OCTAVE: f32;
 override CURVE_STEPS: u32;
 override LIGHT_REACH: f32;
+override EVERY_GROUP: u32;
 // Whether light adds up by its energy, as it does in nature, and shines brighter than white.
 override LINEAR_LIGHT: bool;
 
@@ -150,10 +151,12 @@ fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
     return 1.0;
 }
 
-// Adds a light. One with a curve shines from its position, even if it is directional.
-fn add_light(sum: ptr<function, Light>, light: LightData, curve: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>) {
+// Adds a light, whose colours are given as energy. One with a curve shines from its position, even if it is directional.
+fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>) {
     let kind = u32(light.position.w);
+    let shines_around = any(energy.ambient > vec3<f32>(0.0));
     var to_light = -light.direction.xyz;
+    var facing = dot(normal, to_light);
     var reaching = 1.0;
     if (kind != LIGHT_DIRECTIONAL || curve != 0u) {
         let offset = light.position.xyz - position;
@@ -163,6 +166,10 @@ fn add_light(sum: ptr<function, Light>, light: LightData, curve: u32, position: 
             return;
         }
         to_light = select(vec3<f32>(0.0), offset / distance, distance > 0.0);
+        facing = dot(normal, to_light);
+        if (facing <= 0.0 && !shines_around) {
+            return;
+        }
         reaching = left_at_range(distance, range);
         if (kind != LIGHT_DIRECTIONAL) {
             reaching *= attenuation_at(light, distance);
@@ -173,15 +180,17 @@ fn add_light(sum: ptr<function, Light>, light: LightData, curve: u32, position: 
         if (curve != 0u) {
             reaching *= curve_value(curve, distance / range);
         }
+        if (LINEAR_LIGHT) {
+            reaching = pow(reaching, DISPLAY_GAMMA);
+        }
     }
-    (*sum).ambient += energy_of(light.ambient.rgb * reaching);
-    let facing = dot(normal, to_light);
+    (*sum).ambient += energy.ambient * reaching;
     if (facing > 0.0) {
         let share = select(facing, pow(facing, TURNING_CONTRAST), LINEAR_LIGHT);
-        (*sum).diffuse += energy_of(light.diffuse.rgb * reaching) * share;
-        let highlight = dot(normal, normalize(to_light + eye));
-        if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u && highlight > 0.0) {
-            (*sum).specular += energy_of(light.specular.rgb * reaching) * pow(highlight, lighting.material_power);
+        (*sum).diffuse += energy.diffuse * reaching * share;
+        if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u) {
+            let highlight = max(dot(normal, normalize(to_light + eye)), 0.0);
+            (*sum).specular += energy.specular * reaching * pow(highlight, lighting.material_power);
         }
     }
 }
@@ -204,8 +213,11 @@ fn add_cell(sum: ptr<function, Light>, cell: u32, position: vec3<f32>, normal: v
     let end = first + grid_cells[cell].y;
     for (var entry = first; entry < end; entry++) {
         let index = grid_entries[entry];
-        if (listed_lights[index].group == group && (effects || listed_lights[index].from_effect == 0u)) {
-            add_light(sum, listed_lights[index].light, listed_lights[index].curve, position, normal, eye);
+        let lit = listed_lights[index].group;
+        if ((lit == group || lit == EVERY_GROUP) && (effects || listed_lights[index].from_effect == 0u)) {
+            let light = listed_lights[index].light;
+            let energy = Light(light.ambient.rgb, light.diffuse.rgb, light.specular.rgb);
+            add_light(sum, light, energy, listed_lights[index].curve, position, normal, eye);
         }
     }
 }
@@ -214,7 +226,9 @@ fn light_at(position: vec3<f32>, normal: vec3<f32>) -> Light {
     let eye = select(vec3<f32>(0.0, 0.0, -1.0), -normalize(position), (lighting.lighting_flags & LIGHTING_LOCAL_VIEWER) != 0u);
     var sum = Light(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     for (var index = 0u; index < lighting.light_count; index++) {
-        add_light(&sum, lighting.lights[index], 0u, position, normal, eye);
+        let light = lighting.lights[index];
+        let energy = Light(energy_of(light.ambient.rgb), energy_of(light.diffuse.rgb), energy_of(light.specular.rgb));
+        add_light(&sum, light, energy, 0u, position, normal, eye);
     }
     if ((lighting.lighting_flags & LIGHTING_LISTED) != 0u) {
         add_cell(&sum, GRID_COLUMNS * GRID_ROWS * GRID_SLICES, position, normal, eye);

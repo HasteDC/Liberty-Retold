@@ -6,6 +6,7 @@ use crate::common::Rgb;
 use crate::common::engine_light_delete;
 use crate::common::engine_light_disable;
 use crate::common::engine_light_enable;
+use crate::flight::EffectSystem;
 use crate::flight::GameLightAnimation;
 use crate::flight::GameLightList;
 use crate::flight::LightAnimationsAnimation;
@@ -174,7 +175,11 @@ impl GameLightBase {
             })
             .collect();
         GAME_LIGHT_AMBIENT.set(ambient);
-        ListedLights::give(lights.into_iter().map(|light| (light as _, 0)), camera);
+        ListedLights::give(
+            lights.into_iter().map(|light| (light as _, 0)),
+            EffectSystem::glows().into_iter(),
+            camera,
+        );
     }
     /** Has the listed lights shine on an object that is drawn next. */
     pub fn select_listed_lights(

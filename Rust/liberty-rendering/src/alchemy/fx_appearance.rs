@@ -7,7 +7,7 @@ use liberty_graphics::textures::TextureFrame;
 use crate::PipelineExtensions;
 
 use super::{
-    FLBeamAppearance, FLDustAppearance, FxBasicAppearance, FxBatchQueue, FxBlendPair,
+    FLBeamAppearance, FLDustAppearance, FxBasicAppearance, FxBatchQueue, FxBlendPair, FxGlowSum,
     FxMeshAppearance, FxNode, FxNodeKind, FxNodeProperties, FxNodeRef, FxOrientedAppearance,
     FxParticle, FxParticleAppearance, FxParticleKind, FxParticleMotion, FxPerpAppearance,
     FxRectAppearance, FxSphere, FxTexturedProperties,
@@ -296,6 +296,16 @@ impl FxAppearance {
             }
             kind.end_pass();
             index += 1;
+        }
+    }
+
+    /** Adds the light of the sprites to a sum. */
+    pub fn add_glow(&self, node: &FxNode, sum: &mut FxGlowSum) {
+        match &self.kind {
+            FxAppearanceKind::Basic(appearance) => appearance.add_glow(node, sum),
+            FxAppearanceKind::Rect(appearance) => appearance.add_glow(node, sum),
+            FxAppearanceKind::Perp(appearance) => appearance.add_glow(node, sum),
+            _ => {}
         }
     }
 

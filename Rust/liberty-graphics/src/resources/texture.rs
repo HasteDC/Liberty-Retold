@@ -5,7 +5,7 @@ use liberty_platform::{Log, LogSeverity};
 
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
-use crate::resources::{BlockDecoder, PixelConversion};
+use crate::resources::{BlockDecoder, PixelConversion, TextureGlow};
 use crate::{PixelFormat, PixelRectangle};
 
 #[derive(Clone, Copy)]
@@ -28,6 +28,7 @@ pub(crate) struct Texture {
     gpu_format: wgpu::TextureFormat,
     is_decoded: bool,
     used: Rc<Cell<u64>>,
+    glow: Cell<TextureGlow>,
 }
 
 impl Texture {
@@ -151,6 +152,7 @@ impl Texture {
             gpu_format,
             is_decoded: decoded,
             used: Rc::new(Cell::new(0)),
+            glow: Cell::default(),
         })
     }
 
@@ -168,7 +170,16 @@ impl Texture {
         subsurface < if self.is_cube { 6 } else { self.levels as u32 }
     }
 
+    pub fn glow(&self) -> TextureGlow {
+        self.glow.get()
+    }
+
     pub fn upload_level(&self, face: i32, level: i32, pixels: &[u8], pitch: i32) {
+        if level == 0 && !self.is_cube && self.format != PixelFormat::P8 {
+            let (width, height) = (self.width, self.height);
+            self.glow
+                .set(TextureGlow::of(self.format, pixels, width, height, pitch));
+        }
         self.upload(
             face,
             level,

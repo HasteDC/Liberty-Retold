@@ -2,7 +2,7 @@ use std::cell::{Ref, RefCell};
 use std::hash::{Hash, Hasher};
 use std::rc::{Rc, Weak};
 
-use crate::resources::Texture;
+use crate::resources::{Texture, TextureGlow};
 use crate::{PixelFormat, PixelRectangle, RenderPipeline};
 
 struct PipelineTextureData {
@@ -73,6 +73,16 @@ impl PipelineTexture {
             .borrow()
             .as_ref()
             .map_or(0, |resource| resource.height()) as u32
+    }
+
+    /** How the texture glows, if it is drawn as light. */
+    pub fn glow(&self) -> TextureGlow {
+        self.0
+            .resource
+            .borrow()
+            .as_ref()
+            .map(Texture::glow)
+            .unwrap_or_default()
     }
 
     pub fn upload(&self, area: PixelRectangle, pixels: &[u8], pitch: i32) -> bool {

@@ -1,6 +1,7 @@
 use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::common::EngineCameraBase;
+use crate::common::GlowLights;
 use crate::common::VisualEffectArchetype;
 use liberty_engine::cameras::IFxCamera;
 use liberty_engine::cameras::IRenderCamera;
@@ -81,9 +82,13 @@ impl AlchemyEffect {
     }
     pub fn draw(&self, camera: &Rc<dyn IRenderCamera>) {
         let effect = self.effect.borrow().clone();
+        let shown = ClientConfig::is_option_on(ConfigOption::Effects)
+            && ClientConfig::is_option_on(ConfigOption::Particles);
+        if let Some(effect) = effect.as_ref().filter(|_| shown) {
+            GlowLights::remember(effect.glow());
+        }
         if let Some(effect) = effect
-            && ClientConfig::is_option_on(ConfigOption::Effects)
-            && ClientConfig::is_option_on(ConfigOption::Particles)
+            && shown
             && let Some(bounds) = effect.get_bounds()
             && EngineCameraBase::is_sphere_visible(Some(camera), bounds.center, bounds.radius)
         {

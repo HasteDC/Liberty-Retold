@@ -6,7 +6,8 @@ use liberty_engine::cameras::IFxCamera;
 use liberty_platform::Log;
 
 use super::{
-    AlchemyRenderer, FxEffectArchetype, FxMath, FxNode, FxNodeRef, FxSphere, FxTransformSelector,
+    AlchemyRenderer, FxEffectArchetype, FxGlow, FxGlowSum, FxMath, FxNode, FxNodeRef, FxSphere,
+    FxTransformSelector,
 };
 use glam::Affine3;
 
@@ -298,6 +299,19 @@ impl FxEffect {
             }
         }
         if found { Some(bounds) } else { None }
+    }
+
+    /** The light the effect casts on what is around it. */
+    pub fn glow(&self) -> Option<FxGlow> {
+        let mut sum = FxGlowSum::default();
+        for entry in self.nodes.borrow().iter() {
+            if let Some(appearance) = entry.node.as_appearance()
+                && !entry.node.is_detached()
+            {
+                appearance.add_glow(&entry.node, &mut sum);
+            }
+        }
+        sum.glow()
     }
 
     pub fn has_nodes(&self) -> bool {

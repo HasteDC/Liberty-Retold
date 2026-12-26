@@ -2,12 +2,14 @@ use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::common::EngineLight;
 use crate::common::EngineLightBase;
+use crate::common::GlowLights;
 use crate::common::Graph;
 use crate::common::GraphRange;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_graphics::{LightSelection, ListedLight};
 use liberty_platform::LightType;
+use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::interop::RenderHost;
 use liberty_rendering::pipeline_extensions::pipeline_values;
 use std::cell::RefCell;
@@ -29,14 +31,16 @@ impl ListedLights {
             && RenderHost::pipeline().borrow().takes_listed_lights()
     }
 
-    /** Gives the lights of a scene, each with its group, to the pipeline. */
+    /** Gives the lights of a scene, each with its group, and those of glowing effects to the pipeline. */
     pub fn give(
         lights: impl Iterator<Item = (Rc<dyn EngineLight>, u8)>,
+        glows: impl Iterator<Item = FxGlow>,
         camera: &Rc<dyn IRenderCamera>,
     ) {
         if Self::are_used() {
             let listed = lights
                 .filter_map(|(light, group)| Self::listed(&*light, group, camera))
+                .chain(GlowLights::listed(glows, camera))
                 .collect();
             RenderHost::pipeline().borrow_mut().list_lights(listed);
         }

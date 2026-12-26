@@ -13,12 +13,15 @@ use crate::flight::EffectMeshes;
 use crate::flight::EffectType;
 use crate::flight::EffectTypes;
 use crate::flight::FlashLight;
+use crate::flight::as_particle_effect;
+use crate::flight::particle_effect_glow;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_game::common::CensusScope;
 use liberty_game::common::CensusWriter;
 use liberty_game::common::UniqueCacheString;
 use liberty_graphics::CompareFunction;
 use liberty_graphics::ScopedState;
+use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::alchemy::IFxMeshFactory;
 use liberty_rendering::interop::RenderHost;
 use std::cell::Cell;
@@ -183,6 +186,27 @@ impl EffectSystem {
                 Self::unlist(&effect);
             }
         }
+    }
+    /** The glows of all particle effects, where they are now. */
+    pub fn glows() -> Vec<FxGlow> {
+        let mut glows = Vec::new();
+        for kind in EffectType::ALL
+            .into_iter()
+            .take_while(|kind| *kind < EffectType::CustomEffects)
+        {
+            let mut next = Self::list(kind).tail.borrow().clone();
+            while let Some(link) = next {
+                next = link.previous.borrow().clone();
+                let effect = link.effect.borrow().clone();
+                glows.extend(
+                    effect
+                        .as_ref()
+                        .and_then(as_particle_effect)
+                        .and_then(|effect| particle_effect_glow(&*effect)),
+                );
+            }
+        }
+        glows
     }
     pub fn write_census(census: &Rc<CensusWriter>) {
         census.section(Some("client.effect_shape"));

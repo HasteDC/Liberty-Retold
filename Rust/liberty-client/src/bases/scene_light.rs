@@ -2,6 +2,7 @@ use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::common::EngineLight;
 use crate::common::EngineLightBase;
+use crate::common::GlowLights;
 use crate::common::ListedLights;
 use crate::common::Rgb;
 use crate::common::Rgba;
@@ -93,7 +94,7 @@ impl SceneLight {
             let engine_light = light.light.borrow().clone()?;
             Some((engine_light, light.group.get()))
         });
-        ListedLights::give(lights, camera);
+        ListedLights::give(lights, GlowLights::take_remembered().into_iter(), camera);
     }
     pub fn light_instance(
         lights: &mut [Option<Rc<SceneLight>>],

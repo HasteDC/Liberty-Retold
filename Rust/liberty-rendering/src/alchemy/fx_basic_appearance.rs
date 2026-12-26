@@ -6,9 +6,9 @@ use liberty_graphics::{ParticleSprites, SpriteCurves, SpriteShape};
 use liberty_platform::PrimitiveType;
 
 use super::{
-    BasicParticle, FxAppearance, FxBasicAppearanceProperties, FxBatchQueue, FxCardParticles,
-    FxMath, FxNode, FxNodeProperties, FxParticleKind, FxParticleMotion, FxPooledAppearance,
-    FxSphere, FxTextureInfo,
+    BasicParticle, FxAppearance, FxBasicAppearanceProperties, FxBatchQueue, FxCardDraws,
+    FxCardParticles, FxGlowSum, FxMath, FxNode, FxNodeProperties, FxParticleKind, FxParticleMotion,
+    FxPooledAppearance, FxSphere, FxTextureInfo,
 };
 use glam::{Affine3, Mat4, Vec2, Vec3};
 
@@ -176,6 +176,26 @@ impl FxBasicAppearance {
                 sprites,
             );
         }
+    }
+
+    /** Adds the light of the sprites. */
+    pub fn add_glow(&self, node: &FxNode, sum: &mut FxGlowSum) {
+        let properties = Self::basic_properties(node);
+        if !self.pooled.has_particles() || !FxCardDraws::only_adds(properties.blend.get()) {
+            return;
+        }
+        let parameter = node.parameter.get();
+        let level = properties.lod_curve.sample(parameter, node.intensity.get());
+        let area = |age| {
+            let size = properties.size.sample(parameter, age) * level;
+            if properties.quad_texture.get() {
+                size * size * 4.0 * properties.aspect.sample(parameter, age)
+            } else {
+                size * size * 5.196
+            }
+        };
+        self.pooled
+            .add_glow(node, properties, self.texture(node), area, sum);
     }
 
     pub fn begin_batch(&self, node: &FxNode, vertex_count: i32, index_count: i32) -> bool {

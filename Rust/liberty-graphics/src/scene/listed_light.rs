@@ -6,7 +6,7 @@ use crate::Light;
 #[derive(Clone, Debug, Default)]
 pub struct ListedLight {
     pub light: Light,
-    /** It shines on objects of the same group. */
+    /** It shines on objects of the same group, or on all with `EVERY_GROUP`. */
     pub group: u8,
     pub from_effect: bool,
     /** How much of the light is left at `CURVE_STEPS` even steps from its position to its range. A directional light
@@ -16,6 +16,8 @@ pub struct ListedLight {
 
 impl ListedLight {
     pub const CURVE_STEPS: usize = 120;
+
+    pub const EVERY_GROUP: u8 = u8::MAX;
 
     /** How far a light shines, in ranges: it fades out behind its range, because many lights are still bright there. */
     pub const REACH: f32 = 1.25;

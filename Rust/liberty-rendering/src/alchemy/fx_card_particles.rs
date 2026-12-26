@@ -1,6 +1,7 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use glam::Vec3;
 use liberty_graphics::{ParticleForce, ParticleSprites, ParticleStart, SpriteRange};
 
 use super::{AlchemyRenderer, FxCardPool, FxNode};
@@ -17,6 +18,8 @@ pub(crate) struct FxCardParticles {
     pool: Rc<RefCell<FxCardPool>>,
     /** From the oldest to the newest, which is the order they are drawn in. */
     particles: RefCell<Vec<CardParticle>>,
+    /** Where the last particles began and how they moved, on average, in the space of the appearance. */
+    source: Cell<(Vec3, Vec3)>,
 }
 
 impl FxCardParticles {
@@ -24,6 +27,7 @@ impl FxCardParticles {
         FxCardParticles {
             pool,
             particles: RefCell::new(Vec::new()),
+            source: Cell::default(),
         }
     }
 
@@ -49,7 +53,15 @@ impl FxCardParticles {
             .pipeline
             .borrow_mut()
             .start_particle(ParticleStart { slot, ..start });
-        self.particles.borrow_mut().push(CardParticle {
+        const REMEMBERED: f32 = 16.0;
+        let mut particles = self.particles.borrow_mut();
+        let share = 1.0 / (particles.len() as f32 + 1.0).min(REMEMBERED);
+        let (position, velocity) = self.source.get();
+        self.source.set((
+            position.lerp(start.position - start.velocity * start.age, share),
+            velocity.lerp(start.velocity, share),
+        ));
+        particles.push(CardParticle {
             slot,
             age: start.age,
             life_span,
@@ -90,6 +102,21 @@ impl FxCardParticles {
         slots.clear();
         slots.extend(self.particles.borrow().iter().map(|particle| particle.slot));
         renderer.pipeline.borrow_mut().make_sprites(sprites, &slots)
+    }
+
+    /** Calls for a few particles, spread from the oldest to the newest, with the share of its life each has behind it
+    and about where it is. */
+    pub fn sample(&self, most: usize, mut work: impl FnMut(f32, Vec3)) {
+        let particles = self.particles.borrow();
+        let (position, velocity) = self.source.get();
+        let count = particles.len().min(most);
+        for index in 0..count {
+            let particle = &particles[(index * 2 + 1) * particles.len() / (count * 2)];
+            work(
+                particle.age / particle.life_span,
+                position + velocity * particle.age,
+            );
+        }
     }
 
     /** Another appearance has taken this slot. */
