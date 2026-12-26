@@ -19,7 +19,7 @@ struct Dispatch {
 
 /** The glow around what is brighter than white. */
 pub(crate) struct Bloom {
-    /** The glow, half as large as the frame. Black if there is none. */
+    /** The glow, a quarter as large as the frame. Black if there is none. */
     pub view: wgpu::TextureView,
     work: Vec<Dispatch>,
 }
@@ -91,11 +91,11 @@ impl Bloom {
         frame: [u32; 2],
     ) -> Self {
         let device = &context.device;
-        let size = frame.map(|length| (length / 2).max(1));
+        let size = frame.map(|length| (length / 4).max(1));
         let least = size[0].min(size[1]);
         let steps = ((least / SMALLEST).max(1).ilog2() + 1).min(MOST_STEPS);
         // The step whose pixels are as large as a light has to be.
-        let full_size = (FULL_SIZE * frame[1] / 1080).max(2).ilog2() - 1;
+        let full_size = (FULL_SIZE * frame[1] / 1080).max(4).ilog2() - 2;
         let around = (full_size as usize).min(steps as usize - 1);
         let (_, seen) = Self::texture(context, size, around as u32 + 1);
         let (_, bright) = Self::texture(context, size, steps);

@@ -25,39 +25,22 @@ fn brightness_of(energy: vec3<f32>) -> f32 {
     return max(energy.r, max(energy.g, energy.b));
 }
 
-fn world_pixel(place: vec2<u32>) -> vec3<f32> {
-    var sum = vec3<f32>(0.0);
-    for (var y = 0u; y < world_scale; y++) {
-        for (var x = 0u; x < world_scale; x++) {
-            sum += energy_of(textureLoad(world, place * world_scale + vec2<u32>(x, y), 0));
-        }
-    }
-    return sum / f32(world_scale * world_scale);
-}
-
-fn world_pixel_of_samples(place: vec2<u32>) -> vec3<f32> {
-    let count = textureNumSamples(world_samples);
-    var sum = vec3<f32>(0.0);
-    for (var index = 0u; index < count; index++) {
-        sum += energy_of(textureLoad(world_samples, place, index));
-    }
-    return sum / f32(count);
-}
-
-// The brighter of four pixels count less, so that a single very bright one does not flicker.
+// The brighter of several pixels count less, so that a single very bright one does not flicker.
 fn steadied(energy: vec3<f32>) -> vec4<f32> {
     let weight = 1.0 / (1.0 + brightness_of(energy));
     return vec4<f32>(energy * weight, weight);
 }
 
+// The first step is a quarter as large as the frame. Of each of the 16 pixels it sees one sample, always another one.
 @compute @workgroup_size(8, 8)
 fn first_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= textureDimensions(result))) {
         return;
     }
     var sum = vec4<f32>(0.0);
-    for (var corner = 0u; corner < 4u; corner++) {
-        sum += steadied(world_pixel(id.xy * 2u + vec2<u32>(corner & 1u, corner >> 1u)));
+    for (var index = 0u; index < 16u; index++) {
+        let place = id.xy * 4u + vec2<u32>(index & 3u, index >> 2u);
+        sum += steadied(energy_of(textureLoad(world, place * world_scale + (index % world_scale), 0)));
     }
     textureStore(result, id.xy, vec4<f32>(sum.rgb / sum.a, 1.0));
 }
@@ -67,9 +50,11 @@ fn first_samples_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= textureDimensions(result))) {
         return;
     }
+    let count = textureNumSamples(world_samples);
     var sum = vec4<f32>(0.0);
-    for (var corner = 0u; corner < 4u; corner++) {
-        sum += steadied(world_pixel_of_samples(id.xy * 2u + vec2<u32>(corner & 1u, corner >> 1u)));
+    for (var index = 0u; index < 16u; index++) {
+        let place = id.xy * 4u + vec2<u32>(index & 3u, index >> 2u);
+        sum += steadied(energy_of(textureLoad(world_samples, place, (index + (index >> 2u)) % count)));
     }
     textureStore(result, id.xy, vec4<f32>(sum.rgb / sum.a, 1.0));
 }

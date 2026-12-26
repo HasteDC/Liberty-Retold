@@ -507,26 +507,28 @@ fn stage_coordinates(data: StageData, value: vec4<f32>) -> vec4<f32> {
     return coordinates;
 }
 
+// Only the texture that the stage has is read, and only the way its filter wants it.
 fn stage_texel(stage: u32, data: StageData, value: vec4<f32>, plane: texture_2d<f32>, cube: texture_cube<f32>, stage_sampler: sampler) -> vec4<f32> {
-    let coordinates = stage_coordinates(data, value);
+    if (data.texture_kind == TEXTURE_CUBE) {
+        return textureSample(cube, stage_sampler, stage_coordinates(data, value).xyz);
+    }
+    if (data.texture_kind != TEXTURE_2D) {
+        return pixel.no_texture;
+    }
+    let coordinates = stage_coordinates(data, value).xy;
     let filters = pixel.point_filters[stage >> 2u][stage & 3u];
+    if (filters == 0u) {
+        return textureSample(plane, stage_sampler, coordinates);
+    }
     let size = vec2<f32>(textureDimensions(plane));
-    let along_x = dpdx(coordinates.xy);
-    let along_y = dpdy(coordinates.xy);
+    let along_x = dpdx(coordinates);
+    let along_y = dpdy(coordinates);
+    let filtered = textureSampleGrad(plane, stage_sampler, coordinates, along_x, along_y);
     let minified = max(length(along_x * size), length(along_y * size)) > 1.0;
     let point = select((filters & POINT_MAGNIFICATION) != 0u, (filters & POINT_MINIFICATION) != 0u, minified);
-    let texel = floor(round(coordinates.xy * size * TEXEL_FRACTIONS) / TEXEL_FRACTIONS);
+    let texel = floor(round(coordinates * size * TEXEL_FRACTIONS) / TEXEL_FRACTIONS);
     let snapped = textureSampleGrad(plane, stage_sampler, (texel + 0.5) / size, along_x, along_y);
-    let filtered = textureSample(plane, stage_sampler, coordinates.xy);
-    let planar = select(filtered, snapped, point);
-    let cubic = textureSample(cube, stage_sampler, coordinates.xyz);
-    if (data.texture_kind == TEXTURE_2D) {
-        return planar;
-    }
-    if (data.texture_kind == TEXTURE_CUBE) {
-        return cubic;
-    }
-    return pixel.no_texture;
+    return select(filtered, snapped, point);
 }
 
 // What the textures of all stages show at this pixel.
@@ -538,16 +540,40 @@ fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
     return finished_pixel(textured_pixel(input), input);
 }
 
+// The stages behind the first one that is disabled have no effect.
 fn sample_textures(input: PixelInput) {
-    texels = array<vec4<f32>, 8>(
-        stage_texel(0u, pixel.stages[0], input.texture0, texture2d0, textureCube0, sampler0),
-        stage_texel(1u, pixel.stages[1], input.texture1, texture2d1, textureCube1, sampler1),
-        stage_texel(2u, pixel.stages[2], input.texture2, texture2d2, textureCube2, sampler2),
-        stage_texel(3u, pixel.stages[3], input.texture3, texture2d3, textureCube3, sampler3),
-        stage_texel(4u, pixel.stages[4], input.texture4, texture2d4, textureCube4, sampler4),
-        stage_texel(5u, pixel.stages[5], input.texture5, texture2d5, textureCube5, sampler5),
-        stage_texel(6u, pixel.stages[6], input.texture6, texture2d6, textureCube6, sampler6),
-        stage_texel(7u, pixel.stages[7], input.texture7, texture2d7, textureCube7, sampler7));
+    if (pixel.stages[0].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[0] = stage_texel(0u, pixel.stages[0], input.texture0, texture2d0, textureCube0, sampler0);
+    if (pixel.stages[1].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[1] = stage_texel(1u, pixel.stages[1], input.texture1, texture2d1, textureCube1, sampler1);
+    if (pixel.stages[2].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[2] = stage_texel(2u, pixel.stages[2], input.texture2, texture2d2, textureCube2, sampler2);
+    if (pixel.stages[3].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[3] = stage_texel(3u, pixel.stages[3], input.texture3, texture2d3, textureCube3, sampler3);
+    if (pixel.stages[4].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[4] = stage_texel(4u, pixel.stages[4], input.texture4, texture2d4, textureCube4, sampler4);
+    if (pixel.stages[5].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[5] = stage_texel(5u, pixel.stages[5], input.texture5, texture2d5, textureCube5, sampler5);
+    if (pixel.stages[6].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[6] = stage_texel(6u, pixel.stages[6], input.texture6, texture2d6, textureCube6, sampler6);
+    if (pixel.stages[7].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[7] = stage_texel(7u, pixel.stages[7], input.texture7, texture2d7, textureCube7, sampler7);
 }
 
 // The colour the texture stages make of the light and the textures.

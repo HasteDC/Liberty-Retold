@@ -5,7 +5,7 @@
 override world_scale: u32 = 1u;
 override tone_curve: bool = false;
 
-// The glow around bright light, half as large as the frame.
+// The glow around bright light, a quarter as large as the frame.
 @group(0) @binding(1) var glow: texture_2d<f32>;
 @group(0) @binding(2) var glow_sampler: sampler;
 
