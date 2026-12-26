@@ -74,6 +74,8 @@ pub(crate) struct FixedFunctionState {
     /** What the current draw is lit as. */
     surface: Surface,
     reflects: bool,
+    /** Whether the settings let anything reflect. */
+    highlights: bool,
 }
 
 impl FixedFunctionState {
@@ -110,6 +112,7 @@ impl FixedFunctionState {
             light_selection: None,
             surface: Surface::Plain,
             reflects: false,
+            highlights: GraphicsSettings::highlights(),
         }
     }
 
@@ -415,7 +418,7 @@ impl FixedFunctionState {
             Surface::Glass => blended,
             _ => self.render.z_write_enable && !blended,
         };
-        let reflects = is_reflecting_pass && GraphicsSettings::highlights();
+        let reflects = is_reflecting_pass && self.highlights;
         self.lighting_dirty |= (surface, reflects) != (self.surface, self.reflects);
         (self.surface, self.reflects) = (surface, reflects);
     }
