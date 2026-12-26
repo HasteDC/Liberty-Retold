@@ -61,15 +61,17 @@ struct ListedLight {
 struct ShadowData {
     // From the space of the camera to that of the sun, whose last axis is the way its light goes.
     sun_from_view: mat4x4<f32>,
-    // For each map its middle, half its width and the nearest distance from the sun.
-    maps: array<vec4<f32>, 7>,
-    // The middle of the sphere that each map holds, seen from the camera, and its radius.
-    spheres: array<vec4<f32>, 7>,
+    // For each map its middle, half its width and its radius, then the nearest and farthest distance from the sun and how far
+    // ahead of the camera the middle of its sphere is.
+    maps: array<vec4<f32>, 10>,
+    distances: array<vec4<f32>, 10>,
     // The nearest planets, seen from the camera, with their radii.
     planets: array<vec4<f32>, 2>,
     // The listed light that is the sun.
     sun: u32,
     count: u32,
+    // How far from the camera shadows are seen.
+    reach: f32,
 };
 
 // What holds for the whole scene.

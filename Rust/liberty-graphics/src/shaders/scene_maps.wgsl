@@ -21,8 +21,24 @@ fn sky_seen(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
 // the more, the flatter the light falls on it.
 const SHADOW_OFFSET: f32 = 1.5;
 const FLAT_SHADOW_OFFSET: f32 = 3.5;
-// From this share of its radius on, a map passes into the next one.
+// How large the sun looks: its radius as a share of its distance. It makes the edge of a shadow the softer, the farther
+// away that is which throws it, so that shadows are sharp where things touch and do not show the corners of their models.
+const SUN_RADIUS: f32 = 0.03;
+// Over how many pixels of a map an edge is softened at least, so that they are not seen, and at most.
+const LEAST_SOFTNESS: f32 = 1.5;
+const MOST_SOFTNESS: f32 = 10.0;
+// How often a map is read to find what throws a shadow, and how often for its edge.
+const NEAR_LOOKS: i32 = 16;
+const EDGE_LOOKS: i32 = 32;
+// From this share of its radius on, a map passes into the next one, and from this share of the way on that shadows are
+// seen, they fade out.
 const SHADOW_FADE: f32 = 0.9;
+
+// One of so many places that lie evenly spread over a disc.
+fn spread_place(look: i32, looks: i32) -> vec2<f32> {
+    let turn = 2.39996 * f32(look);
+    return sqrt((f32(look) + 0.5) / f32(looks)) * vec2<f32>(cos(turn), sin(turn));
+}
 
 // The share of the light of the sun that reaches a place, by one of the maps.
 fn sun_reaching_by(index: u32, position: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
@@ -32,38 +48,43 @@ fn sun_reaching_by(index: u32, position: vec3<f32>, normal: vec3<f32>, facing: f
     let pixel = 2.0 * map.z * turn[3].z / size;
     let place = (turn * vec4<f32>(position + normal * pixel * mix(FLAT_SHADOW_OFFSET, SHADOW_OFFSET, facing), 1.0)).xyz;
     let at = ((place.xy / place.z - map.xy) / map.z) * vec2<f32>(0.5, -0.5) + 0.5;
-    let covered = 2.0 * scene.shadows.spheres[index].w;
-    let depth = (map.w + covered) / covered * (1.0 - map.w / place.z);
-    // Nine looks, each at up to four pixels, weigh the nearest twenty-five like a tent.
-    let place_in_map = at * size + 0.5;
-    let corner = floor(place_in_map);
-    let inside = place_in_map - corner;
-    let weight = array<vec2<f32>, 3>(4.0 - 3.0 * inside, vec2<f32>(7.0), 1.0 + 3.0 * inside);
-    let beside = array<vec2<f32>, 3>((3.0 - 2.0 * inside) / weight[0] - 2.0, (3.0 + inside) / 7.0, inside / weight[2] + 2.0);
-    var sum = 0.0;
-    for (var y = 0; y < 3; y++) {
-        for (var x = 0; x < 3; x++) {
-            let look = (corner - 0.5 + vec2<f32>(beside[x].x, beside[y].y)) / size;
-            sum += weight[x].x * weight[y].y * textureSampleCompareLevel(shadow_maps, shadow_sampler, look, index, depth);
+    let distances = scene.shadows.distances[index];
+    let depth = distances.y / (distances.y - distances.x) * (1.0 - distances.x / place.z);
+    // How far before the surface that lies which may throw a shadow on it.
+    var before = 0.0;
+    var found = 0.0;
+    for (var look = 0; look < NEAR_LOOKS; look++) {
+        let beside = spread_place(look, NEAR_LOOKS) * MOST_SOFTNESS;
+        let near = textureLoad(shadow_maps, vec2<i32>(at * size + beside), index, 0);
+        if (near < depth) {
+            before += place.z - distances.x / (1.0 - near * (distances.y - distances.x) / distances.y);
+            found += 1.0;
         }
     }
-    return sum / 144.0;
+    if (found == 0.0) {
+        return 1.0;
+    }
+    let softness = clamp(before / found * SUN_RADIUS / pixel, LEAST_SOFTNESS, MOST_SOFTNESS);
+    var sum = 0.0;
+    for (var look = 0; look < EDGE_LOOKS; look++) {
+        let beside = spread_place(look, EDGE_LOOKS) * softness / size;
+        sum += textureSampleCompareLevel(shadow_maps, shadow_sampler, at + beside, index, depth);
+    }
+    return sum / f32(EDGE_LOOKS);
 }
 
 fn sun_reaching(position: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
-    var sum = 0.0;
-    // What is left for the maps that hold larger spheres.
-    var left = 1.0;
-    for (var index = 0u; index < scene.shadows.count; index++) {
-        let sphere = scene.shadows.spheres[index];
-        let share = distance(position, sphere.xyz) / sphere.w;
+    let gone = saturate1((length(position) / scene.shadows.reach - SHADOW_FADE) / (1.0 - SHADOW_FADE));
+    // What is left for the maps that reach farther.
+    var left = 1.0 - gone;
+    var sum = gone;
+    for (var index = 0u; index < scene.shadows.count && left > 0.0; index++) {
+        let middle = vec3<f32>(0.0, 0.0, scene.shadows.distances[index].z);
+        let share = distance(position, middle) / scene.shadows.maps[index].w;
         if (share < 1.0) {
             let fade = saturate1((share - SHADOW_FADE) / (1.0 - SHADOW_FADE));
             sum += left * (1.0 - fade) * sun_reaching_by(index, position, normal, facing);
             left *= fade;
-            if (left == 0.0) {
-                break;
-            }
         }
     }
     return sum + left;

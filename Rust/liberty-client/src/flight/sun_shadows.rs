@@ -23,13 +23,7 @@ impl SunShadows {
     pub fn throw(camera: &Rc<dyn IRenderCamera>) {
         let solars = Self::solars(camera);
         let planets = Self::planets(&solars, camera);
-        let ship = Space::get_player()
-            .filter(|_| !Space::is_inside())
-            .and_then(|ship| Self::sphere(&ship, camera));
-        if !RenderHost::pipeline()
-            .borrow_mut()
-            .begin_shadows(ship, &planets)
-        {
+        if !RenderHost::pipeline().borrow_mut().begin_shadows(&planets) {
             return;
         }
         for object in &solars {
@@ -101,17 +95,6 @@ impl SunShadows {
         if is_near && Self::is_solid(object) {
             RenderHost::renderer().throw_shadow(&**camera, object.get_instance().as_ref());
         }
-    }
-
-    /** What holds all that is drawn of an object: the middle, seen from the camera, and the radius. */
-    fn sphere(
-        object: &Rc<dyn ClientGameObject>,
-        camera: &Rc<dyn IRenderCamera>,
-    ) -> Option<(Vec3, f32)> {
-        let instance = object.get_instance()?;
-        let (radius, middle) = instance.get_bounding_sphere(true);
-        let to_camera = camera.inverse_transform() * instance.transform();
-        Some((to_camera.transform_point3(middle), radius))
     }
 
     fn type_of(object: &Rc<dyn ClientGameObject>) -> ObjectType {

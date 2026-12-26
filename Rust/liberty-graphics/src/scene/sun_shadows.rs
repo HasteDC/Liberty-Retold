@@ -12,10 +12,8 @@ use crate::interop::{GpuContext, Recorder};
 use crate::scene::{SceneLights, SeenFromSun, ShadowDetail, SunMap, SunView};
 use crate::shaders::ShaderCode;
 
-const MAPS: usize = ShadowDetail::MOST_MAPS;
+const MAPS: usize = ShadowDetail::DEPTHS.len();
 const PLANETS: usize = 2;
-/** The share of a sphere that is read from its map alone, as SHADOW_FADE in scene_maps.wgsl. */
-const UNFADED: f32 = 0.9;
 
 /** The shadows of what stands in the light of the sun, as maps of how far that light gets. What throws them is given
 for them alone, whether the player sees it or not, and only by its shape. Equal parts are drawn at once. */
@@ -59,7 +57,9 @@ struct Drawing {
 
 /** The maps that something throws its shadow into, a bit each. */
 #[derive(Clone, Copy, Debug)]
-pub struct ShadowReach(u8);
+pub struct ShadowReach(u16);
+
+const _: () = assert!(MAPS <= u16::BITS as usize);
 
 struct Part {
     shape: PartShape,
@@ -101,16 +101,19 @@ pub(crate) struct PartLayout {
 pub(crate) struct ShadowConstants {
     /** The columns of the turn from the space of the camera to that of the sun, and the place of the camera there. */
     sun_from_view: [Vec4; 4],
-    /** For each map its middle, half its width and the nearest distance from the sun. */
+    /** For each map its middle, half its width and its radius. */
     maps: [Vec4; MAPS],
-    /** The middle of the sphere that each map holds, seen from the camera, and its radius. */
-    spheres: [Vec4; MAPS],
+    /** For each map the nearest and the farthest distance from the sun, and how far ahead of the camera the middle of its
+    sphere is. */
+    distances: [Vec4; MAPS],
     /** The places of the nearest planets, seen from the camera, and their radii. */
     planets: [Vec4; PLANETS],
     /** The listed light that is the sun. */
     sun: u32,
     count: u32,
-    padding: [u32; 2],
+    /** How far from the camera shadows are seen. */
+    reach: f32,
+    padding: u32,
 }
 
 impl ShadowConstants {
@@ -118,11 +121,12 @@ impl ShadowConstants {
     pub const NONE: Self = Self {
         sun_from_view: [Vec4::ZERO; 4],
         maps: [Vec4::ZERO; MAPS],
-        spheres: [Vec4::ZERO; MAPS],
+        distances: [Vec4::ZERO; MAPS],
         planets: [Vec4::ZERO; PLANETS],
         sun: u32::MAX,
         count: 0,
-        padding: [0; 2],
+        reach: 0.0,
+        padding: 0,
     };
 }
 
@@ -135,13 +139,13 @@ impl SunShadows {
     pub fn new(context: &Rc<GpuContext>) -> Self {
         let detail = ShadowDetail::of(GraphicsSettings::shadows())
             .filter(|_| SceneLights::binds_maps(context));
-        let (size, count) = detail.map_or((1, 1), |detail| (detail.size, detail.radii.len() + 1));
+        let size = detail.map_or(1, |detail| detail.size);
         let maps = context.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadows of the sun"),
             size: wgpu::Extent3d {
                 width: size,
                 height: size,
-                depth_or_array_layers: count as u32,
+                depth_or_array_layers: MAPS as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -163,15 +167,14 @@ impl SunShadows {
         }
     }
 
-    /** Has parts throw shadows until `end`. `sun` is the number of the light and its place, as seen from the camera.
-    `ship` is the place and radius of the player's own, if it is seen, which has a map to itself, and `planets` are
-    those of the nearest ones, which are too large for the maps. */
+    /** Has parts throw shadows until `end`. `sun` is the number of the light and its place, as seen from the camera,
+    `spread` is how far from its middle the view reaches in the corners, at a distance of 1. `planets` are the places and radii of the nearest ones, which are too large for the maps. */
     pub fn begin(
         &mut self,
         submission: u64,
         sun: (usize, Vec3),
         camera: &Affine3,
-        ship: Option<(Vec3, f32)>,
+        spread: f32,
         planets: &[(Vec3, f32)],
     ) -> Option<ShadowConstants> {
         let program = self.program.as_ref()?;
@@ -188,11 +191,7 @@ impl SunShadows {
             turn: DMat3::IDENTITY,
             ..seen
         };
-        let ship = ship.map(|(place, radius)| (place, radius / UNFADED));
-        let sphere = |(place, radius): (Vec3, f32)| Vec4::new(place.x, place.y, -place.z, radius);
-        let from_camera = seen.turn * mirror();
-        let own = ship.map(|(place, radius)| (from_camera * place.as_dvec3(), radius as f64));
-        let maps: Vec<SunMap> = view.maps(player, own, program.detail).collect();
+        let maps: Vec<SunMap> = view.maps(seen, spread as f64, program.detail).collect();
         let mut constants = ShadowConstants {
             sun_from_view: [
                 seen.turn.x_axis.as_vec3().extend(0.0),
@@ -202,17 +201,16 @@ impl SunShadows {
             ],
             sun: sun.0 as u32,
             count: maps.len() as u32,
+            reach: maps.last().map_or(0.0, |map| map.depth as f32),
             ..ShadowConstants::NONE
         };
-        for (constant, planet) in constants.planets.iter_mut().zip(planets) {
-            *constant = sphere(*planet);
+        for (constant, (place, radius)) in constants.planets.iter_mut().zip(planets) {
+            *constant = Vec4::new(place.x, place.y, -place.z, *radius);
         }
         for (index, map) in maps.iter().enumerate() {
-            constants.maps[index] = map.middle_size_and_near();
-            constants.spheres[index] = match ship {
-                Some(ship) if index == 0 => sphere(ship),
-                _ => sphere((Vec3::ZERO, map.radius as f32)),
-            };
+            constants.maps[index] = map.middle_and_size();
+            constants.distances[index] =
+                Vec4::new(map.near as f32, map.far as f32, map.ahead as f32, 0.0);
             self.context.queue.write_buffer(
                 &program.views,
                 index as u64 * program.views_stride as u64,
@@ -236,12 +234,16 @@ impl SunShadows {
     pub fn reach(&self, place: Vec3, radius: f32) -> Option<ShadowReach> {
         let drawing = self.drawing.as_ref()?;
         let offset = drawing.seen.turn * mirror() * place.as_dvec3();
+        if !drawing.maps.last()?.is_seen(offset, radius as f64) {
+            return None;
+        }
         let reached = drawing
             .maps
             .iter()
+            .take_while(|map| map.shows(radius as f64))
             .enumerate()
             .filter(|(_, map)| map.is_reached(offset, radius as f64))
-            .fold(0, |reached, (index, _)| reached | 1 << index);
+            .fold(0u16, |reached, (index, _)| reached | 1 << index);
         (reached != 0).then_some(ShadowReach(reached))
     }
 
@@ -411,7 +413,7 @@ impl Program {
                 label: Some("Shadow"),
                 source: wgpu::ShaderSource::Wgsl(ShaderCode::load("Shadow").into()),
             }),
-            layers: (0..maps.depth_or_array_layers())
+            layers: (0..MAPS as u32)
                 .map(|layer| {
                     maps.create_view(&wgpu::TextureViewDescriptor {
                         dimension: Some(wgpu::TextureViewDimension::D2),
