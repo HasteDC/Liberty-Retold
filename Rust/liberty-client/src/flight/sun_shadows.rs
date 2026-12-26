@@ -23,7 +23,13 @@ impl SunShadows {
     pub fn throw(camera: &Rc<dyn IRenderCamera>) {
         let solars = Self::solars(camera);
         let planets = Self::planets(&solars, camera);
-        if !RenderHost::pipeline().borrow_mut().begin_shadows(&planets) {
+        let ship = Space::get_player()
+            .filter(|_| !Space::is_inside())
+            .and_then(|ship| Self::sphere(&ship, camera));
+        if !RenderHost::pipeline()
+            .borrow_mut()
+            .begin_shadows(ship, &planets)
+        {
             return;
         }
         for object in &solars {
@@ -83,18 +89,29 @@ impl SunShadows {
     }
 
     fn throw_object(object: &Rc<dyn ClientGameObject>, camera: &Rc<dyn IRenderCamera>) {
-        let mut center = Vec3::default();
-        let radius = object.get_radius(&mut center);
-        let place = camera
-            .inverse_transform()
-            .transform_point3(object.get_position());
+        /** The sphere of the game is quick to find, but leaves out up to half of what is drawn. */
+        const LEFT_OUT: f32 = 2.5;
+        let mut middle = Vec3::default();
+        let radius = object.get_radius(&mut middle) * LEFT_OUT;
+        let place = camera.inverse_transform().transform_point3(middle);
         let is_near = RenderHost::pipeline()
             .borrow_mut()
-            .shadow_reach(place, radius + center.length())
+            .shadow_reach(place, radius)
             .is_some();
         if is_near && Self::is_solid(object) {
             RenderHost::renderer().throw_shadow(&**camera, object.get_instance().as_ref());
         }
+    }
+
+    /** What holds all that is drawn of an object: the middle, seen from the camera, and the radius. */
+    fn sphere(
+        object: &Rc<dyn ClientGameObject>,
+        camera: &Rc<dyn IRenderCamera>,
+    ) -> Option<(Vec3, f32)> {
+        let instance = object.get_instance()?;
+        let (radius, middle) = instance.get_bounding_sphere(true);
+        let to_camera = camera.inverse_transform() * instance.transform();
+        Some((to_camera.transform_point3(middle), radius))
     }
 
     fn type_of(object: &Rc<dyn ClientGameObject>) -> ObjectType {

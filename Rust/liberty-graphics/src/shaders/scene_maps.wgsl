@@ -32,40 +32,39 @@ fn sun_reaching_by(index: u32, position: vec3<f32>, normal: vec3<f32>, facing: f
     let pixel = 2.0 * map.z * turn[3].z / size;
     let place = (turn * vec4<f32>(position + normal * pixel * mix(FLAT_SHADOW_OFFSET, SHADOW_OFFSET, facing), 1.0)).xyz;
     let at = ((place.xy / place.z - map.xy) / map.z) * vec2<f32>(0.5, -0.5) + 0.5;
-    let distances = scene.shadows.distances[index];
-    let depth = distances.y / (distances.y - distances.x) * (1.0 - distances.x / place.z);
-    // Four looks, each at up to four pixels, weigh the nearest nine like a tent.
+    let covered = 2.0 * scene.shadows.spheres[index].w;
+    let depth = (map.w + covered) / covered * (1.0 - map.w / place.z);
+    // Nine looks, each at up to four pixels, weigh the nearest twenty-five like a tent.
     let place_in_map = at * size + 0.5;
     let corner = floor(place_in_map);
     let inside = place_in_map - corner;
-    let weight = array<vec2<f32>, 2>(3.0 - 2.0 * inside, 1.0 + 2.0 * inside);
-    let beside = array<vec2<f32>, 2>((2.0 - inside) / weight[0] - 1.0, inside / weight[1] + 1.0);
+    let weight = array<vec2<f32>, 3>(4.0 - 3.0 * inside, vec2<f32>(7.0), 1.0 + 3.0 * inside);
+    let beside = array<vec2<f32>, 3>((3.0 - 2.0 * inside) / weight[0] - 2.0, (3.0 + inside) / 7.0, inside / weight[2] + 2.0);
     var sum = 0.0;
-    for (var y = 0; y < 2; y++) {
-        for (var x = 0; x < 2; x++) {
+    for (var y = 0; y < 3; y++) {
+        for (var x = 0; x < 3; x++) {
             let look = (corner - 0.5 + vec2<f32>(beside[x].x, beside[y].y)) / size;
             sum += weight[x].x * weight[y].y * textureSampleCompareLevel(shadow_maps, shadow_sampler, look, index, depth);
         }
     }
-    return sum / 16.0;
+    return sum / 144.0;
 }
 
 fn sun_reaching(position: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
-    let distance = length(position);
+    var sum = 0.0;
+    // What is left for the maps that hold larger spheres.
+    var left = 1.0;
     for (var index = 0u; index < scene.shadows.count; index++) {
-        let share = distance / scene.shadows.maps[index].w;
+        let sphere = scene.shadows.spheres[index];
+        let share = distance(position, sphere.xyz) / sphere.w;
         if (share < 1.0) {
-            let reaching = sun_reaching_by(index, position, normal, facing);
             let fade = saturate1((share - SHADOW_FADE) / (1.0 - SHADOW_FADE));
-            if (fade == 0.0) {
-                return reaching;
+            sum += left * (1.0 - fade) * sun_reaching_by(index, position, normal, facing);
+            left *= fade;
+            if (left == 0.0) {
+                break;
             }
-            var next = 1.0;
-            if (index + 1u < scene.shadows.count) {
-                next = sun_reaching_by(index + 1u, position, normal, facing);
-            }
-            return mix(reaching, next, fade);
         }
     }
-    return 1.0;
+    return sum + left;
 }

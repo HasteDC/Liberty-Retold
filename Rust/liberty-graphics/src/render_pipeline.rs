@@ -946,14 +946,14 @@ impl RenderPipeline {
         self.state.end_surroundings(&self.device)
     }
 
-    /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`.
-    `planets` are the places of the nearest ones, seen from the camera, and their radii. Returns whether there is a
-    sun, and the pipeline can do so. */
-    pub fn begin_shadows(&mut self, planets: &[(Vec3, f32)]) -> bool {
+    /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`. `ship`
+    is the place of the player's own, seen from the camera, and its radius, if it is seen at all, and `planets` are
+    those of the nearest ones. Returns whether there is a sun, and the pipeline can do so. */
+    pub fn begin_shadows(&mut self, ship: Option<(Vec3, f32)>, planets: &[(Vec3, f32)]) -> bool {
         let submission = self.submission();
         self.takes_listed_lights()
             && self.view_space_lights()
-            && self.state.begin_shadows(submission, planets)
+            && self.state.begin_shadows(submission, ship, planets)
     }
 
     /** Where something at a place seen from the camera throws its shadow, if the player can see it. */

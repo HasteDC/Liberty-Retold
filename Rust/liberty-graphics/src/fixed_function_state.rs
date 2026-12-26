@@ -349,7 +349,12 @@ impl FixedFunctionState {
         }
     }
 
-    pub fn begin_shadows(&mut self, submission: u64, planets: &[(Vec3, f32)]) -> bool {
+    pub fn begin_shadows(
+        &mut self,
+        submission: u64,
+        ship: Option<(Vec3, f32)>,
+        planets: &[(Vec3, f32)],
+    ) -> bool {
         let Some(scene) = &mut self.functions().scene else {
             return false;
         };
@@ -357,7 +362,7 @@ impl FixedFunctionState {
             return false;
         };
         let camera = scene.lights.camera();
-        let shadows = scene.shadows.begin(submission, sun, &camera, planets);
+        let shadows = scene.shadows.begin(submission, sun, &camera, ship, planets);
         if let Some(shadows) = shadows {
             scene.lights.set_shadows(shadows);
         }
