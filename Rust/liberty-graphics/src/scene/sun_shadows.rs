@@ -9,10 +9,10 @@ use liberty_platform::VertexFormat;
 
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder};
-use crate::scene::{SceneLights, SeenFromSun, SunMap, SunView};
+use crate::scene::{SceneLights, SeenFromSun, ShadowDetail, SunMap, SunView};
 use crate::shaders::ShaderCode;
 
-const MAPS: usize = SunView::RADII.len();
+const MAPS: usize = ShadowDetail::MOST_MAPS;
 const PLANETS: usize = 2;
 
 /** The shadows of what stands in the light of the sun, as maps of how far that light gets. What throws them is given
@@ -28,6 +28,7 @@ pub(crate) struct SunShadows {
 }
 
 struct Program {
+    detail: ShadowDetail,
     module: wgpu::ShaderModule,
     layers: Vec<wgpu::TextureView>,
     views: wgpu::Buffer,
@@ -130,14 +131,15 @@ fn mirror() -> DMat3 {
 
 impl SunShadows {
     pub fn new(context: &Rc<GpuContext>) -> Self {
-        let used = GraphicsSettings::shadows() && SceneLights::binds_maps(context);
-        let size = if used { SunView::SIZE } else { 1 };
+        let detail = ShadowDetail::of(GraphicsSettings::shadows())
+            .filter(|_| SceneLights::binds_maps(context));
+        let (size, count) = detail.map_or((1, 1), |detail| (detail.size, detail.radii.len()));
         let maps = context.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadows of the sun"),
             size: wgpu::Extent3d {
                 width: size,
                 height: size,
-                depth_or_array_layers: MAPS as u32,
+                depth_or_array_layers: count as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -152,7 +154,7 @@ impl SunShadows {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             }),
-            program: used.then(|| Program::new(&context.device, &maps)),
+            program: detail.map(|detail| Program::new(&context.device, &maps, detail)),
             view: None,
             drawing: None,
             drawn_for: 0,
@@ -182,7 +184,7 @@ impl SunShadows {
             turn: DMat3::IDENTITY,
             ..seen
         };
-        let maps: Vec<SunMap> = view.maps(player).collect();
+        let maps: Vec<SunMap> = view.maps(player, program.detail).collect();
         let mut constants = ShadowConstants {
             sun_from_view: [
                 seen.turn.x_axis.as_vec3().extend(0.0),
@@ -339,9 +341,9 @@ impl SunShadows {
 }
 
 impl Program {
-    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 
-    fn new(device: &wgpu::Device, maps: &wgpu::Texture) -> Self {
+    fn new(device: &wgpu::Device, maps: &wgpu::Texture, detail: ShadowDetail) -> Self {
         const VIEW_SIZE: u64 = size_of::<Mat4>() as u64;
         let views_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow views"),
@@ -393,11 +395,12 @@ impl Program {
             })
         };
         Self {
+            detail,
             module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Shadow"),
                 source: wgpu::ShaderSource::Wgsl(ShaderCode::load("Shadow").into()),
             }),
-            layers: (0..MAPS as u32)
+            layers: (0..detail.radii.len() as u32)
                 .map(|layer| {
                     maps.create_view(&wgpu::TextureViewDescriptor {
                         dimension: Some(wgpu::TextureViewDimension::D2),

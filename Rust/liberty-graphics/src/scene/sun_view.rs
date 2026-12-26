@@ -12,12 +12,50 @@ pub(crate) struct SunView {
     distance: f64,
 }
 
+/** How finely shadows are drawn. */
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct ShadowDetail {
+    /** The radii of the spheres around the player that each have a map, in metres. */
+    pub radii: &'static [f64],
+    /** The width of a map in pixels. */
+    pub size: u32,
+}
+
+impl ShadowDetail {
+    pub const MOST_MAPS: usize = 6;
+
+    const LOW: Self = Self {
+        radii: &[80.0, 334.0, 1143.0, 4000.0],
+        size: 2048,
+    };
+    const HIGH: Self = Self {
+        radii: &[40.0, 100.0, 250.0, 630.0, 1600.0, 4000.0],
+        size: 4096,
+    };
+    const VERY_HIGH: Self = Self {
+        size: 8192,
+        ..Self::HIGH
+    };
+
+    /** The detail for the number in the settings, where 0 is no shadows. */
+    pub fn of(level: u32) -> Option<Self> {
+        match level {
+            0 => None,
+            1 => Some(Self::LOW),
+            2 => Some(Self::HIGH),
+            _ => Some(Self::VERY_HIGH),
+        }
+    }
+}
+
 /** One of the maps: it holds a sphere around the player, whichever way they look. */
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub(crate) struct SunMap {
     /** The place of its middle and half its width, both at a distance of 1 from the sun. */
     pub middle: DVec2,
     pub half_width: f64,
+    /** The width of a pixel, at a distance of 1 from the sun. */
+    pub pixel: f64,
     /** The distances from the sun that it covers. */
     pub near: f64,
     pub far: f64,
@@ -33,11 +71,6 @@ pub(crate) struct SeenFromSun {
 }
 
 impl SunView {
-    /** The radii of the spheres around the player that each have a map, in metres. */
-    pub const RADII: [f64; 4] = [80.0, 334.0, 1143.0, 4000.0];
-    /** The width of a map in pixels. */
-    pub const SIZE: u32 = 2048;
-
     const TURNED: f64 = 0.0872;
     const NEARER: f64 = 0.05;
 
@@ -82,20 +115,21 @@ impl SunView {
     }
 
     /** The maps for a player who is there. A sun that is too near has fewer. */
-    pub fn maps(&self, player: DVec3) -> impl Iterator<Item = SunMap> {
+    pub fn maps(&self, player: DVec3, detail: ShadowDetail) -> impl Iterator<Item = SunMap> {
         let place = self.turn * (player - self.sun);
         // The player may come as much nearer as this before the view is aimed again.
         let least = self.distance * (1.0 - Self::NEARER) * Self::TURNED.cos();
-        Self::RADII.into_iter().map_while(move |radius| {
+        detail.radii.iter().map_while(move |&radius| {
             if least < radius * 3.0 {
                 return None;
             }
             // A sphere that is seen from the side looks a little wider.
             let half_width = radius / (least - radius) * 1.05;
-            let pixel = 2.0 * half_width / Self::SIZE as f64;
+            let pixel = 2.0 * half_width / detail.size as f64;
             Some(SunMap {
                 middle: (place.truncate() / place.z / pixel).round() * pixel,
                 half_width: half_width + pixel,
+                pixel,
                 near: place.z - radius,
                 far: place.z + radius,
                 radius,
@@ -129,7 +163,7 @@ impl SunMap {
     /** Whether something can throw a shadow into it that is worth it, which takes a few pixels. What is nearer to the sun always
     can, however near. `offset` is from the player, in the directions of the sun. */
     pub fn is_reached(&self, offset: DVec3, radius: f64) -> bool {
-        let pixel = 2.0 * self.half_width * self.far / SunView::SIZE as f64;
+        let pixel = self.pixel * self.far;
         let reach = self.radius + radius;
         radius > 3.0 * pixel && offset.z < reach && offset.truncate().length() < reach
     }
@@ -146,10 +180,11 @@ impl SunMap {
 
 #[cfg(test)]
 mod tests {
-    use super::SunView;
+    use super::{ShadowDetail, SunView};
     use glam::{DMat3, DVec3, Vec4Swizzles};
 
     const SUN: DVec3 = DVec3::new(3000.0, 200.0, -1000.0);
+    const DETAIL: ShadowDetail = ShadowDetail::HIGH;
 
     fn directions() -> impl Iterator<Item = DVec3> {
         (0..200).map(|index| {
@@ -172,8 +207,8 @@ mod tests {
             let player = first + moved;
             assert_eq!(SunView::aimed(Some(view), SUN, player), view);
             let seen = view.seen(player, DMat3::from_rotation_y(0.7));
-            assert_eq!(view.maps(player).count(), 4);
-            for map in view.maps(player) {
+            assert_eq!(view.maps(player, DETAIL).count(), 6);
+            for map in view.maps(player, DETAIL) {
                 let clip = map.clip_from_view(&seen);
                 for direction in directions() {
                     let place = clip * (direction * map.radius).as_vec3().extend(1.0);
@@ -189,30 +224,33 @@ mod tests {
     fn a_map_moves_by_whole_pixels() {
         let first = DVec3::new(-20000.0, 4000.0, 15000.0);
         let view = SunView::aimed(None, SUN, first);
-        let maps: Vec<_> = view.maps(first).collect();
+        let maps: Vec<_> = view.maps(first, DETAIL).collect();
         for (map, moved) in maps
             .iter()
-            .zip(view.maps(first + DVec3::new(37.3, -21.9, 55.1)))
+            .zip(view.maps(first + DVec3::new(37.3, -21.9, 55.1), DETAIL))
         {
             assert_eq!(map.half_width, moved.half_width);
-            let pixel =
-                2.0 * (map.half_width / (1.0 + 2.0 / SunView::SIZE as f64)) / SunView::SIZE as f64;
-            let pixels = (moved.middle - map.middle) / pixel;
+            let pixels = (moved.middle - map.middle) / map.pixel;
             assert!((pixels - pixels.round()).length() < 1e-4, "{pixels}");
         }
     }
 
     #[test]
     fn a_near_sun_has_fewer_maps() {
-        let player = SUN + DVec3::new(0.0, 0.0, 2000.0);
-        assert_eq!(SunView::aimed(None, SUN, player).maps(player).count(), 2);
+        let player = SUN + DVec3::new(0.0, 0.0, 1000.0);
+        assert_eq!(
+            SunView::aimed(None, SUN, player)
+                .maps(player, DETAIL)
+                .count(),
+            3
+        );
     }
 
     #[test]
     fn what_stands_before_the_sun_reaches_every_map() {
         let player = DVec3::new(-20000.0, 4000.0, 15000.0);
         let view = SunView::aimed(None, SUN, player);
-        for map in view.maps(player) {
+        for map in view.maps(player, DETAIL) {
             assert!(map.is_reached(DVec3::new(0.0, 0.0, -9000.0), 500.0));
             assert!(!map.is_reached(DVec3::new(0.0, 0.0, 9000.0), 500.0));
             assert!(!map.is_reached(DVec3::new(9000.0, 0.0, 0.0), 500.0));

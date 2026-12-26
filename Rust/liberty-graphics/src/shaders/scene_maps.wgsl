@@ -34,14 +34,20 @@ fn sun_reaching_by(index: u32, position: vec3<f32>, normal: vec3<f32>, facing: f
     let at = ((place.xy / place.z - map.xy) / map.z) * vec2<f32>(0.5, -0.5) + 0.5;
     let distances = scene.shadows.distances[index];
     let depth = distances.y / (distances.y - distances.x) * (1.0 - distances.x / place.z);
+    // Four looks, each at up to four pixels, weigh the nearest nine like a tent.
+    let place_in_map = at * size + 0.5;
+    let corner = floor(place_in_map);
+    let inside = place_in_map - corner;
+    let weight = array<vec2<f32>, 2>(3.0 - 2.0 * inside, 1.0 + 2.0 * inside);
+    let beside = array<vec2<f32>, 2>((2.0 - inside) / weight[0] - 1.0, inside / weight[1] + 1.0);
     var sum = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let beside = vec2<f32>(f32(x), f32(y)) / size;
-            sum += textureSampleCompareLevel(shadow_maps, shadow_sampler, at + beside, index, depth);
+    for (var y = 0; y < 2; y++) {
+        for (var x = 0; x < 2; x++) {
+            let look = (corner - 0.5 + vec2<f32>(beside[x].x, beside[y].y)) / size;
+            sum += weight[x].x * weight[y].y * textureSampleCompareLevel(shadow_maps, shadow_sampler, look, index, depth);
         }
     }
-    return sum / 9.0;
+    return sum / 16.0;
 }
 
 fn sun_reaching(position: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {

@@ -62,8 +62,8 @@ struct ShadowData {
     // From the space of the camera to that of the sun, whose last axis is the way its light goes.
     sun_from_view: mat4x4<f32>,
     // For each map its middle, half its width and its radius, and the nearest and farthest distance from the sun.
-    maps: array<vec4<f32>, 4>,
-    distances: array<vec4<f32>, 4>,
+    maps: array<vec4<f32>, 6>,
+    distances: array<vec4<f32>, 6>,
     // The nearest planets, seen from the camera, with their radii.
     planets: array<vec4<f32>, 2>,
     // The listed light that is the sun.

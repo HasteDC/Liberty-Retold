@@ -50,9 +50,13 @@ impl GraphicsSettings {
         Self::linear_light() && Self::number("Surroundings", 1) != 0
     }
 
-    /** Whether things stand in the light of the sun. */
-    pub fn shadows() -> bool {
-        Self::linear_light() && Self::number("Shadows", 1) != 0
+    /** How finely things that stand in the light of the sun throw their shadows, from 1 to 3, or 0 for not at all. */
+    pub fn shadows() -> u32 {
+        if Self::linear_light() {
+            Self::number("Shadows", 2)
+        } else {
+            0
+        }
     }
 
     fn number(key: &str, default_value: u32) -> u32 {
