@@ -63,6 +63,8 @@ pub(crate) struct FixedFunctionState {
     draw_dirty: bool,
     output_dirty: bool,
     samplers_dirty: u32,
+    /** From how many places textures are read, or 1 to read them as the game did. */
+    anisotropy: u32,
     textures_dirty: u32,
     draw_constants: DrawConstants,
     bound_format: Option<VertexFormat>,
@@ -102,6 +104,7 @@ impl FixedFunctionState {
             draw_dirty: true,
             output_dirty: true,
             samplers_dirty: ALL_STAGES,
+            anisotropy: 1,
             textures_dirty: ALL_STAGES,
             draw_constants: DrawConstants::default(),
             bound_format: None,
@@ -447,6 +450,15 @@ impl FixedFunctionState {
             self.functions().layout(vertex_format);
             self.bound_format = Some(vertex_format);
             self.draw_dirty = true;
+        }
+        let anisotropy = if device.in_modern_world() {
+            GraphicsSettings::anisotropy().max(1)
+        } else {
+            1
+        };
+        if self.anisotropy != anisotropy {
+            self.anisotropy = anisotropy;
+            self.samplers_dirty = ALL_STAGES;
         }
         self.find_changed_states();
         if self.output_dirty {
@@ -827,7 +839,7 @@ impl FixedFunctionState {
                 self.texture_group = None;
             }
             if (self.samplers_dirty & bit) != 0 {
-                let key = Self::sampler_of(&self.stages[stage]);
+                let key = Self::sampler_of(&self.stages[stage]).finer(self.anisotropy);
                 let sampler = self.functions().sampler(key);
                 self.bound_samplers[stage] = Some(sampler);
                 self.texture_group = None;

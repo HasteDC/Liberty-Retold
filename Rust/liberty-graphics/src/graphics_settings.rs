@@ -35,6 +35,12 @@ impl GraphicsSettings {
         Self::number("GpuParticles", 1) != 0
     }
 
+    /** From how many places along a surface seen at an angle its texture is read, up to 16. With more than one, a
+    texture also passes smoothly from one of its sizes into the next. With less, it is read as the game did. */
+    pub fn anisotropy() -> u32 {
+        Self::number("Anisotropy", 16)
+    }
+
     /** Whether bright light glows. */
     pub fn bloom() -> bool {
         Self::number("Bloom", 1) != 0
