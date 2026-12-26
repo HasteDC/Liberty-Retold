@@ -65,6 +65,15 @@ impl<'a> BackdropCamera<'a> {
         }
     }
 
+    /** Looks as another camera does, but is not turned. */
+    pub fn begin_unturned(&mut self, new_camera: &'a dyn IRenderCamera) {
+        self.camera = Some(new_camera);
+        self.own_planes = false;
+        self.own_transform = true;
+        self.transform = Affine3::IDENTITY;
+        self.inverse_transform = Affine3::IDENTITY;
+    }
+
     pub fn end(&mut self, pipeline: &mut RenderPipeline) {
         if self.own_planes {
             self.own_planes = false;

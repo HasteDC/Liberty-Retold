@@ -6,6 +6,8 @@ pub struct LightSelection {
     pub effects: bool,
     /** How much of them it reflects as highlights, like METAL if it is 255 and not at all if it is 0. */
     pub gloss: u8,
+    /** How much the light from all sides has the colours of the sky, up to 255. */
+    pub sky: u8,
 }
 
 impl LightSelection {

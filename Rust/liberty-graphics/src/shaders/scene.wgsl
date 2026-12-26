@@ -51,6 +51,12 @@ struct ListedLight {
     padding: u32,
 };
 
+// What holds for the whole scene.
+struct SceneData {
+    // The columns of the turn from the space of the camera to that of the sky.
+    sky_from_view: array<vec4<f32>, 3>,
+};
+
 // Set in lighting_flags beside the LIGHTING flags: whether the listed lights shine on this draw, whether those of
 // effects do too, and from LIGHTING_GROUP_SHIFT on the group of the lights that do.
 const LIGHTING_LISTED: u32 = 32u;
@@ -58,6 +64,8 @@ const LIGHTING_EFFECTS: u32 = 64u;
 const LIGHTING_GROUP_SHIFT: u32 = 8u;
 // How much of its lights the draw reflects, from 0 to 255.
 const LIGHTING_GLOSS_SHIFT: u32 = 16u;
+// How much its light from all sides has the colours of the sky, from 0 to 255.
+const LIGHTING_SKY_SHIFT: u32 = 24u;
 
 override GRID_COLUMNS: u32;
 override GRID_ROWS: u32;
@@ -93,6 +101,11 @@ const PLATING_COLOUR: f32 = 0.55;
 // The share of the light that polished metal of a white texture reflects.
 const REFLECTED: f32 = 0.16;
 const HIGHLIGHT_LIMIT: f32 = 2.0;
+// How much of the light from all sides comes from where the sky is bright, and in its colours. The rest is even.
+const SKY_SHARE: f32 = 0.75;
+const SKY_LIMIT: f32 = 3.0;
+// Polished metal shows the sky like a dim mirror, most of all where it is seen from the side.
+const SKY_REFLECTED: f32 = 2.0;
 // Far beyond what the texture stages can make of light at its limit.
 const BRIGHTEST: f32 = 64.0;
 
@@ -101,6 +114,9 @@ const BRIGHTEST: f32 = 64.0;
 @group(2) @binding(1) var<storage, read> grid_cells: array<vec2<u32>>;
 @group(2) @binding(2) var<storage, read> grid_entries: array<u32>;
 @group(2) @binding(3) var<storage, read> light_curves: array<f32>;
+@group(2) @binding(4) var<storage, read> scene: SceneData;
+// The light of the sky for every way a surface can face, as spherical harmonics. Its average is 1.
+@group(2) @binding(5) var<storage, read> sky_light: array<vec4<f32>, 9>;
 
 @vertex
 fn scene_vertex_main(input: VertexInput) -> SceneVertex {
@@ -184,6 +200,27 @@ fn reflected_share(gloss: Gloss, normal: vec3<f32>, to_light: vec3<f32>, to_eye:
     return gloss.colour * spread / (divisor * divisor * max(along * along, 0.1) * (4.0 * gloss.roughness + 2.0));
 }
 
+// The light of the sky on a surface that faces this way, relative to an even light.
+fn light_of_sky(direction: vec3<f32>) -> vec3<f32> {
+    let share = SKY_SHARE * f32(lighting.lighting_flags >> LIGHTING_SKY_SHIFT) / 255.0;
+    let way = scene.sky_from_view[0].xyz * direction.x + scene.sky_from_view[1].xyz * direction.y + scene.sky_from_view[2].xyz * direction.z;
+    let light = sky_light[0].rgb
+        + sky_light[1].rgb * way.y + sky_light[2].rgb * way.z + sky_light[3].rgb * way.x
+        + sky_light[4].rgb * (way.x * way.y) + sky_light[5].rgb * (way.y * way.z)
+        + sky_light[6].rgb * (3.0 * way.z * way.z - 1.0)
+        + sky_light[7].rgb * (way.x * way.z) + sky_light[8].rgb * (way.x * way.x - way.y * way.y);
+    return mix(vec3<f32>(1.0), clamp(light, vec3<f32>(0.0), vec3<f32>(SKY_LIMIT)), share);
+}
+
+// The share of the sky that a surface mirrors, by the usual approximation: all of it when seen from the side, but for
+// what gets lost in a rough surface.
+fn mirrored_share(gloss: Gloss, normal: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
+    let strength = f32((lighting.lighting_flags >> LIGHTING_GLOSS_SHIFT) & 255u) / 255.0;
+    let beside = pow(1.0 - saturate1(dot(normal, to_eye)), 5.0);
+    let most = max(vec3<f32>(1.0 - gloss.roughness) * strength, gloss.colour);
+    return gloss.colour + (most - gloss.colour) * beside;
+}
+
 fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
     let rho = dot(-light.direction.xyz, to_light);
     if (rho <= light.spot.y) {
@@ -233,7 +270,7 @@ fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: 
         let share = select(facing, pow(facing, TURNING_CONTRAST), LINEAR_LIGHT);
         (*sum).diffuse += energy.diffuse * reaching * share;
         if (any(gloss.colour > vec3<f32>(0.0))) {
-            (*sum).highlight += energy.diffuse * reaching * facing * reflected_share(gloss, normal, to_light, -normalize(position));
+            (*sum).highlight += energy.diffuse * LAMP_SHARE * reaching * facing * reflected_share(gloss, normal, to_light, -normalize(position));
         }
         if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u) {
             let highlight = max(dot(normal, normalize(to_light + eye)), 0.0);
@@ -290,7 +327,7 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     let normal = select(vec3<f32>(0.0), surface.normal.xyz / size, size > 0.0) * surface.normal.w;
     sample_textures(input);
     let gloss = gloss_at(normal);
-    let light = light_at(surface.view_position, normal, gloss);
+    var light = light_at(surface.view_position, normal, gloss);
 
     let sources = lighting.material_sources;
     let fvf = draw.vertex_format;
@@ -304,6 +341,12 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     var lamp_light = light.diffuse;
     if (LINEAR_LIGHT) {
         ambient_light *= AMBIENT_SHARE;
+        if (any(gloss.colour > vec3<f32>(0.0))) {
+            let to_eye = -normalize(surface.view_position);
+            let mirrored = light_of_sky(reflect(-to_eye, normal)) * mirrored_share(gloss, normal, to_eye);
+            light.highlight += ambient_light * mirrored * SKY_REFLECTED;
+        }
+        ambient_light *= light_of_sky(normal);
         lamp_light *= LAMP_SHARE;
         brightest = BRIGHTEST;
     }
@@ -312,7 +355,7 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
     lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
     var colour = textured_pixel(lit);
     if (any(light.highlight > vec3<f32>(0.0))) {
-        let highlight = min(light.highlight * LAMP_SHARE, vec3<f32>(HIGHLIGHT_LIMIT));
+        let highlight = min(light.highlight, vec3<f32>(HIGHLIGHT_LIMIT));
         colour = vec4<f32>(colour_of(energy_of(colour.rgb) + highlight), colour.a);
     }
     return finished_pixel(colour, lit);

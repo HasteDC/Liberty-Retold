@@ -68,6 +68,7 @@ use liberty_game::common::SystemId;
 use liberty_game::common::Universe;
 use liberty_game::common::UniverseStarSystem;
 use liberty_game::common::ZoneProperties;
+use liberty_graphics::LightSelection;
 use liberty_platform::FloatConversion;
 use liberty_platform::Log;
 use std::cell::Cell;
@@ -748,8 +749,12 @@ impl CurrentSystem {
                 camera,
                 position,
                 radius,
-                include_effect_lights,
-                gloss,
+                LightSelection {
+                    group: 0,
+                    effects: include_effect_lights,
+                    gloss,
+                    sky: ((1.0 - immersion.clamp(0.0, 1.0)) * 255.0) as u8,
+                },
             );
             return;
         }

@@ -208,6 +208,7 @@ struct PassBindings {
 pub(crate) struct Recorder {
     pub context: Rc<GpuContext>,
     encoder: Option<wgpu::CommandEncoder>,
+    ahead: Option<wgpu::CommandEncoder>,
     pass: Option<wgpu::RenderPass<'static>>,
     color: Option<wgpu::TextureView>,
     color_format: wgpu::TextureFormat,
@@ -243,6 +244,7 @@ impl Recorder {
         Self {
             context,
             encoder: None,
+            ahead: None,
             pass: None,
             color: None,
             color_format: COLOR_FORMAT,
@@ -316,6 +318,17 @@ impl Recorder {
         self.encoder.get_or_insert_with(|| {
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Liberty.Graphics"),
+            })
+        })
+    }
+
+    /** Records work to be done before anything that is drawn between the last submission and the next. */
+    pub fn ahead(&mut self) -> &mut wgpu::CommandEncoder {
+        self.recorded = true;
+        let device = &self.context.device;
+        self.ahead.get_or_insert_with(|| {
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Liberty.Graphics, ahead"),
             })
         })
     }
@@ -555,9 +568,10 @@ impl Recorder {
         }
         self.storage_ring.submit(&queue);
         let particles = self.particles.as_mut().and_then(ParticleSystem::encode);
+        let ahead = self.ahead.take().map(wgpu::CommandEncoder::finish);
         let drawn = self.encoder.take().map(wgpu::CommandEncoder::finish);
-        if particles.is_some() || drawn.is_some() {
-            queue.submit(particles.into_iter().chain(drawn));
+        if particles.is_some() || ahead.is_some() || drawn.is_some() {
+            queue.submit(particles.into_iter().chain(ahead).chain(drawn));
         }
         if let Some(particles) = &mut self.particles {
             particles.submitted();

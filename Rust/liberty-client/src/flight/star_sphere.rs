@@ -5,6 +5,7 @@ use crate::common::Required;
 use crate::flight::StarSphereModel;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_files::ini::IniReader;
+use liberty_platform::clock;
 use liberty_rendering::interop::RenderHost;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,6 +18,8 @@ pub struct StarSphere {
     pub complex_stars: Rc<StarSphereModel>,
     pub loaded_detail: Cell<i32>,
     pub wanted_detail: Cell<i32>,
+    /** When the light that comes from it was worked out. */
+    lit_at: Cell<Option<f64>>,
 }
 
 impl StarSphere {
@@ -28,6 +31,7 @@ impl StarSphere {
             complex_stars: StarSphereModel::new(),
             loaded_detail: Cell::new(0),
             wanted_detail: Cell::new(3),
+            lit_at: Cell::new(None),
         })
     }
     pub fn rc(&self) -> Rc<Self> {
@@ -61,6 +65,7 @@ impl StarSphere {
             }
 
             self.loaded_detail.set(self.wanted_detail.get());
+            self.lit_at.set(None);
         }
     }
     pub fn read(&self, ini: &mut IniReader) {
@@ -85,6 +90,34 @@ impl StarSphere {
         self.basic_stars.unload();
         self.complex_stars.unload();
         self.loaded_detail.set(0);
+        self.lit_at.set(None);
+        RenderHost::pipeline().borrow_mut().forget_surroundings();
+    }
+    /** Has the light from all sides take on the colours of the sky. The sky may be animated, but slowly. */
+    fn give_light(&self, camera: &dyn IRenderCamera) {
+        const SECONDS: f64 = 2.0;
+        let is_due = self
+            .lit_at
+            .get()
+            .is_none_or(|last| clock::elapsed_seconds(last) >= SECONDS);
+        if !is_due {
+            return;
+        }
+        RenderHost::batcher().flush(true);
+        if !RenderHost::pipeline().borrow_mut().begin_surroundings() {
+            return;
+        }
+        let appearance = RenderHost::appearance();
+        for model in [&self.basic_stars, &self.complex_stars, &self.nebulae] {
+            if model.is_valid() {
+                let instance = model.base.instance.borrow().clone();
+                appearance.render_surroundings(camera, instance.as_ref());
+            }
+        }
+        RenderHost::batcher().flush(true);
+        if RenderHost::pipeline().borrow_mut().end_surroundings() {
+            self.lit_at.set(Some(clock::timestamp()));
+        }
     }
     pub fn draw(&self, camera: Option<&Rc<dyn IRenderCamera>>) {
         if !ClientConfig::is_option_on(ConfigOption::Background) {
@@ -92,6 +125,7 @@ impl StarSphere {
         }
 
         self.update();
+        self.give_light(&*Required::require(camera));
 
         let appearance = RenderHost::appearance();
         for model in [&self.basic_stars, &self.complex_stars, &self.nebulae] {

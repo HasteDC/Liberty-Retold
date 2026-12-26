@@ -23,7 +23,7 @@ use crate::{
     PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat, PixelRectangle,
     RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
 };
-use glam::{Mat4, Vec4};
+use glam::{Mat3, Mat4, Vec4};
 
 pub type RenderPipelineRef = Rc<RefCell<RenderPipeline>>;
 
@@ -926,10 +926,29 @@ impl RenderPipeline {
         self.buffers_created && self.state.lights_pixels(&self.device)
     }
 
-    /** Sets the lights of the scene, as seen from its camera. */
-    pub fn list_lights(&mut self, lights: Vec<ListedLight>) {
+    /** Sets the lights of the scene as seen from its camera, and the orientation of that camera. */
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>, orientation: Mat3) {
         if self.takes_listed_lights() {
-            self.state.list_lights(lights);
+            self.state.list_lights(lights, orientation);
+        }
+    }
+
+    /** Has all that is drawn until `end_surroundings`, as seen by a camera that is not turned, be the sky that the
+    light from all sides comes from. It is not shown. Returns whether the pipeline can do so. */
+    pub fn begin_surroundings(&mut self) -> bool {
+        let submission = self.submission();
+        self.takes_listed_lights() && self.state.begin_surroundings(submission)
+    }
+
+    /** Returns whether the light could be worked out. If not, it can be tried again later. */
+    pub fn end_surroundings(&mut self) -> bool {
+        self.state.end_surroundings(&self.device)
+    }
+
+    /** Has light come evenly from all sides again. */
+    pub fn forget_surroundings(&mut self) {
+        if self.buffers_created {
+            self.state.forget_surroundings();
         }
     }
 

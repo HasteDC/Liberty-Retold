@@ -176,6 +176,31 @@ impl AppearanceRenderer {
         camera_proxy.end(&mut self.pipeline().borrow_mut());
     }
 
+    /** Draws all of a star sphere, as seen by a camera that is not turned. */
+    pub fn render_surroundings(
+        &self,
+        camera: &dyn IRenderCamera,
+        instance: Option<&EngineInstanceRef>,
+    ) {
+        let _ambient =
+            ScopedState::new(self.pipeline(), |states| &mut states.ambient, 0xFFFFFFFFu32);
+        let mut unturned = BackdropCamera::new();
+        unturned.begin_unturned(camera);
+        let material = self.get_material(AppearanceMaterial::Starsphere);
+        self.renderer.render_instance(
+            &unturned,
+            instance,
+            1.0,
+            RenderOptions {
+                lod: LodMode::Current,
+                skip_culling: true,
+                ..RenderOptions::default()
+            },
+            None,
+            material.as_ref(),
+        );
+    }
+
     pub fn render_object_shadows(
         &self,
         camera: &dyn IRenderCamera,

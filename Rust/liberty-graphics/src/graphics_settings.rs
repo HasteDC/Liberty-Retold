@@ -45,6 +45,11 @@ impl GraphicsSettings {
         Self::linear_light() && Self::number("Highlights", 1) != 0
     }
 
+    /** Whether the light from all sides takes on the colours of the sky. */
+    pub fn surroundings() -> bool {
+        Self::linear_light() && Self::number("Surroundings", 1) != 0
+    }
+
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

@@ -187,8 +187,7 @@ impl GameLightBase {
         camera: Option<&Rc<dyn IRenderCamera>>,
         position: Vec3,
         radius: f32,
-        include_effect_lights: bool,
-        gloss: u8,
+        selection: LightSelection,
     ) {
         let mut ambient: Vec<Option<Rc<dyn EngineLight>>> =
             GAME_LIGHT_AMBIENT.with_borrow(|lights| {
@@ -200,11 +199,7 @@ impl GameLightBase {
             });
         let count = ambient.len() as u32;
         EngineLightBase::update_all(&mut ambient, count, camera, Some(position));
-        ListedLights::select(LightSelection {
-            group: 0,
-            effects: include_effect_lights,
-            gloss,
-        });
+        ListedLights::select(selection);
     }
     pub fn find_near(
         lights: &mut [Option<Rc<dyn EngineLight>>],

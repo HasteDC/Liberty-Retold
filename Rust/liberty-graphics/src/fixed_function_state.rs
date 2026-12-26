@@ -14,7 +14,7 @@ use crate::{
     CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
     PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates, TextureFilter,
 };
-use glam::{Mat4, Vec4};
+use glam::{Mat3, Mat4, Vec4};
 
 const STAGE_COUNT: usize = RenderPipeline::STAGE_COUNT;
 const ALL_STAGES: u32 = (1u32 << STAGE_COUNT) - 1;
@@ -313,9 +313,29 @@ impl FixedFunctionState {
                 .is_some_and(|functions| functions.scene.is_some())
     }
 
-    pub fn list_lights(&mut self, lights: Vec<ListedLight>) {
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>, orientation: Mat3) {
         if let Some(scene) = &mut self.functions().scene {
-            scene.lights.set_lights(lights);
+            scene.lights.set_lights(lights, orientation);
+        }
+    }
+
+    pub fn begin_surroundings(&mut self, submission: u64) -> bool {
+        self.functions()
+            .scene
+            .as_mut()
+            .is_some_and(|scene| scene.surroundings.begin(submission))
+    }
+
+    pub fn end_surroundings(&mut self, device: &GraphicsDevice) -> bool {
+        self.functions()
+            .scene
+            .as_mut()
+            .is_some_and(|scene| scene.surroundings.end(&mut device.recorder().borrow_mut()))
+    }
+
+    pub fn forget_surroundings(&mut self) {
+        if let Some(scene) = &self.functions().scene {
+            scene.surroundings.forget();
         }
     }
 
@@ -610,6 +630,7 @@ impl FixedFunctionState {
                 }
                 | (selection.group as u32) << LightingConstants::GROUP_SHIFT
                 | (self.gloss as u32) << LightingConstants::GLOSS_SHIFT
+                | (selection.sky as u32) << LightingConstants::SKY_SHIFT
         });
         constants.material_sources = (self.render.diffuse_material_source.0 & 3)
             | (self.render.ambient_material_source.0 & 3) << 2

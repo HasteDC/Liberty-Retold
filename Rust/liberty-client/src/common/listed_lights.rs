@@ -43,7 +43,9 @@ impl ListedLights {
                 .filter_map(|(light, group)| Self::listed(&*light, group, camera))
                 .chain(GlowLights::listed(glows, camera))
                 .collect();
-            RenderHost::pipeline().borrow_mut().list_lights(listed);
+            RenderHost::pipeline()
+                .borrow_mut()
+                .list_lights(listed, camera.orientation());
         }
     }
 

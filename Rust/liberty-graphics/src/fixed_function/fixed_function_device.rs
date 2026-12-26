@@ -12,7 +12,7 @@ use crate::fixed_function::{
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, next_resource_id};
-use crate::scene::SceneLights;
+use crate::scene::{KeptDraw, ReplayKey, SceneLights, Surroundings};
 use crate::shaders::ShaderCode;
 use crate::{
     BlendFactor, BlendOperation, CompareFunction, CullMode, FillMode, StencilOperation,
@@ -70,6 +70,23 @@ pub(crate) struct VertexLayout {
     defaults: Vec<wgpu::VertexAttribute>,
 }
 
+impl VertexLayout {
+    fn buffers(&self) -> [Option<wgpu::VertexBufferLayout<'_>>; 2] {
+        [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: self.stride,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &self.vertex,
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: DEFAULTS_SIZE,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &self.defaults,
+            }),
+        ]
+    }
+}
+
 #[derive(Clone, Copy)]
 struct BlendDescription {
     blend: Option<wgpu::BlendState>,
@@ -97,6 +114,7 @@ pub(crate) type TextureGroupKey = (
 
 pub(crate) struct SceneShading {
     pub lights: SceneLights,
+    pub surroundings: Surroundings,
     module: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
 }
@@ -201,8 +219,12 @@ impl FixedFunctionDevice {
         });
         let scene = device
             .lights_pixels()
-            .then(|| SceneLights::new(&context))
-            .map(|lights| SceneShading {
+            .then(|| Surroundings::new(&context, &constants_layout, &textures_layout))
+            .map(|surroundings| {
+                let lights = SceneLights::new(&context, &surroundings.light);
+                (surroundings, lights)
+            })
+            .map(|(surroundings, lights)| SceneShading {
                 module: shader("Scene"),
                 pipeline_layout: gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("scene"),
@@ -214,6 +236,7 @@ impl FixedFunctionDevice {
                     immediate_size: 0,
                 }),
                 lights,
+                surroundings,
             });
 
         let mut values = vec![0u8; DEFAULTS_SIZE as usize];
@@ -796,19 +819,7 @@ impl FixedFunctionDevice {
             clamp: 0.0,
         };
         self.layout(key.vertex_format);
-        let layout = &self.layouts[&key.vertex_format];
-        let buffers = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: layout.stride,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &layout.vertex,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: DEFAULTS_SIZE,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &layout.defaults,
-            }),
-        ];
+        let buffers = self.layouts[&key.vertex_format].buffers();
         let scene_constants = SceneLights::shader_constants();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
         let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
@@ -983,6 +994,22 @@ impl FixedFunctionDevice {
         indices: Option<(u64, &wgpu::Buffer, u64)>,
         call: DrawCall<'_>,
     ) {
+        if self
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.surroundings.keeps())
+        {
+            self.keep_surroundings(
+                output,
+                vertex_format,
+                topology,
+                texture_group,
+                vertices,
+                indices,
+                call,
+            );
+            return;
+        }
         let (color_format, samples) = {
             let recorder = self.recorder.borrow();
             (recorder.color_format(), recorder.samples())
@@ -1026,6 +1053,64 @@ impl FixedFunctionDevice {
             stencil_reference: output.stencil_reference,
         };
         self.recorder.borrow_mut().draw(&bindings, call);
+    }
+
+    /** Keeps a draw of the sky, to work out the light that comes from there. */
+    #[allow(clippy::too_many_arguments)]
+    fn keep_surroundings(
+        &mut self,
+        output: &OutputStates,
+        vertex_format: VertexFormat,
+        topology: wgpu::PrimitiveTopology,
+        texture_group: &TextureGroupKey,
+        vertices: (u64, &wgpu::Buffer, u64),
+        indices: Option<(u64, &wgpu::Buffer, u64)>,
+        call: DrawCall<'_>,
+    ) {
+        let (first, count, base_vertex) = match call {
+            DrawCall::Vertices { count } => (0, count, 0),
+            DrawCall::Indexed {
+                count,
+                first,
+                base_vertex,
+            } => (first, count, base_vertex),
+            DrawCall::IndexedParts(_) => return,
+        };
+        let key = ReplayKey {
+            vertex_format,
+            topology,
+            blend: self.blend(output.blend).blend,
+        };
+        let (_, constant_offsets) = self.constants_binding();
+        self.layout(vertex_format);
+        let (Some(scene), Some((_, _, constants)), Some((_, textures))) = (
+            &mut self.scene,
+            &self.constant_group,
+            self.texture_groups.get(texture_group),
+        ) else {
+            return;
+        };
+        let Some(pipelines) = scene.surroundings.pipelines() else {
+            return;
+        };
+        let pipeline = pipelines.get(
+            &self.context.device,
+            key,
+            &self.layouts[&vertex_format].buffers(),
+            Surroundings::FORMAT,
+        );
+        scene.surroundings.keep(KeptDraw {
+            pipeline,
+            constants: constants.clone(),
+            constant_offsets,
+            textures: textures.clone(),
+            vertices: (vertices.1.clone(), vertices.2),
+            defaults: self.defaults.clone(),
+            indices: indices.map(|(_, buffer, offset)| (buffer.clone(), offset)),
+            first,
+            count,
+            base_vertex,
+        });
     }
 
     pub fn dispose(&mut self) {

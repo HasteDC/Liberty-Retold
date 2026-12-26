@@ -3,7 +3,7 @@ mod tool {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use glam::{Mat4, Vec3, Vec4};
+    use glam::{Mat3, Mat4, Vec3, Vec4};
     use liberty_files::DataFolder;
     use liberty_files::file_systems::FileSystem;
     use liberty_files::profile::ProfileSection;
@@ -959,6 +959,7 @@ mod tool {
                                     ..ListedLight::default()
                                 })
                                 .to_vec(),
+                            Mat3::IDENTITY,
                         );
                         pipeline.select_listed_lights(Some(LightSelection::default()));
                     } else {
@@ -1001,7 +1002,9 @@ mod tool {
                             }
                         })
                         .collect();
-                    self.pipeline.borrow_mut().list_lights(lights);
+                    self.pipeline
+                        .borrow_mut()
+                        .list_lights(lights, Mat3::IDENTITY);
                     for index in 0..160 {
                         let depth = 5.0 + 45.0 * part(index, 0.618_034);
                         self.world(

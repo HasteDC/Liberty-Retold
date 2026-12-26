@@ -110,6 +110,7 @@ impl SceneLight {
                 group,
                 effects: true,
                 gloss,
+                sky: 0,
             });
             return;
         }

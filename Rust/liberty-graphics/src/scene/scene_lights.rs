@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec4, Vec4Swizzles};
+use glam::{Mat3, Mat4, Vec3, Vec4, Vec4Swizzles};
 use liberty_platform::LightType;
 
 use crate::fixed_function::LightConstants;
@@ -10,8 +10,9 @@ use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
 use crate::scene::{LightGrid, LightReach, ListedLight};
 
-/** The buffers a pixel reads: the lights, the cells, the entries of the cells, and the curves. */
-const BUFFERS: usize = 4;
+/** The buffers a pixel reads: the lights, the cells, the entries of the cells, the curves, what else there is to know
+of the scene, and the light of the sky. */
+const BUFFERS: usize = 6;
 
 /** What colours are raised to for their energy, as in scene.wgsl. */
 const DISPLAY_GAMMA: f32 = 2.2;
@@ -27,11 +28,21 @@ struct ListedLightConstants {
     padding: u32,
 }
 
+/** What the scene shader has to know once for the whole scene. */
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct SceneConstants {
+    /** The columns of the turn from the space of the camera to that of the sky. */
+    sky_from_view: [Vec4; 3],
+}
+
 /** The lights of the scene, sorted into the cells of the view for the scene shader. */
 pub(crate) struct SceneLights {
     context: Rc<GpuContext>,
     pub layout: wgpu::BindGroupLayout,
     lights: Vec<ListedLight>,
+    scene: SceneConstants,
+    sky_light: wgpu::Buffer,
     grid: LightGrid,
     constants: Vec<ListedLightConstants>,
     curves: Vec<f32>,
@@ -50,7 +61,7 @@ impl SceneLights {
         context.device.limits().max_storage_buffers_per_shader_stage as usize >= BUFFERS
     }
 
-    pub fn new(context: &Rc<GpuContext>) -> Self {
+    pub fn new(context: &Rc<GpuContext>, sky_light: &wgpu::Buffer) -> Self {
         let device = &context.device;
         let entries: [wgpu::BindGroupLayoutEntry; BUFFERS] =
             std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
@@ -70,6 +81,8 @@ impl SceneLights {
                 entries: &entries,
             }),
             lights: Vec::new(),
+            scene: SceneConstants::default(),
+            sky_light: sky_light.clone(),
             grid: LightGrid::default(),
             constants: Vec::new(),
             curves: Vec::new(),
@@ -113,7 +126,16 @@ impl SceneLights {
         ]
     }
 
-    pub fn set_lights(&mut self, lights: Vec<ListedLight>) {
+    /** Sets the lights as seen from a camera with this orientation. */
+    pub fn set_lights(&mut self, lights: Vec<ListedLight>, orientation: Mat3) {
+        // The space of the camera and that of the sky both have their z axis the other way round.
+        let mirror = Mat3::from_diagonal(Vec3::new(1.0, 1.0, -1.0));
+        let sky_from_view = mirror * orientation * mirror;
+        self.scene.sky_from_view = [
+            sky_from_view.x_axis.extend(0.0),
+            sky_from_view.y_axis.extend(0.0),
+            sky_from_view.z_axis.extend(0.0),
+        ];
         self.lights = lights;
         self.built = None;
     }
@@ -191,11 +213,12 @@ impl SceneLights {
         const NOTHING: &[u8] = &[0; size_of::<ListedLightConstants>()];
         let device = &self.context.device;
         let alignment = device.limits().min_storage_buffer_offset_alignment as u64;
-        let data: [&[u8]; BUFFERS] = [
+        let data: [&[u8]; BUFFERS - 1] = [
             bytemuck::cast_slice(&self.constants),
             bytemuck::cast_slice(&self.grid.cells),
             bytemuck::cast_slice(&self.grid.entries),
             bytemuck::cast_slice(&self.curves),
+            bytemuck::bytes_of(&self.scene),
         ];
         let written = data.map(|values| {
             let values = if values.is_empty() { NOTHING } else { values };
@@ -208,11 +231,16 @@ impl SceneLights {
         let entries: [wgpu::BindGroupEntry; BUFFERS] =
             std::array::from_fn(|binding| wgpu::BindGroupEntry {
                 binding: binding as u32,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &written[binding].0,
-                    offset: written[binding].1,
-                    size: written[binding].2,
-                }),
+                resource: match written.get(binding) {
+                    Some((buffer, offset, size)) => {
+                        wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer,
+                            offset: *offset,
+                            size: *size,
+                        })
+                    }
+                    None => self.sky_light.as_entire_binding(),
+                },
             });
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scene lights"),
