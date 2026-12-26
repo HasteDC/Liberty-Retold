@@ -5,6 +5,7 @@ impl ShaderCode {
         match file {
             "FixedFunction" => include_str!("fixed_function.wgsl"),
             "Screen" => include_str!("screen.wgsl"),
+            "World" => concat!(include_str!("screen.wgsl"), include_str!("world.wgsl")),
             _ => panic!("Liberty.Graphics has no shader {file}."),
         }
     }

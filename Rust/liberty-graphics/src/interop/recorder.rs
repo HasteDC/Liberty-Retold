@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::graphics_device::COLOR_FORMAT;
 use crate::interop::Viewport;
 
 thread_local! {
@@ -31,6 +32,15 @@ pub(crate) struct GpuContext {
 impl GpuContext {
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    pub fn format_flags(&self, format: wgpu::TextureFormat) -> wgpu::TextureFormatFeatureFlags {
+        let features = self.device.features();
+        if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
+            self.adapter.get_texture_format_features(format).flags
+        } else {
+            format.guaranteed_format_features(features).flags
+        }
     }
 }
 
@@ -168,6 +178,7 @@ pub(crate) struct Recorder {
     encoder: Option<wgpu::CommandEncoder>,
     pass: Option<wgpu::RenderPass<'static>>,
     color: Option<wgpu::TextureView>,
+    color_format: wgpu::TextureFormat,
     depth: Option<wgpu::TextureView>,
     samples: u32,
     scale: f32,
@@ -199,6 +210,7 @@ impl Recorder {
             encoder: None,
             pass: None,
             color: None,
+            color_format: COLOR_FORMAT,
             depth: None,
             samples: 1,
             scale: 1.0,
@@ -220,6 +232,10 @@ impl Recorder {
         self.submission
     }
 
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
+    }
+
     pub fn samples(&self) -> u32 {
         self.samples
     }
@@ -235,6 +251,7 @@ impl Recorder {
     pub fn set_targets(
         &mut self,
         color: Option<wgpu::TextureView>,
+        color_format: wgpu::TextureFormat,
         depth: Option<wgpu::TextureView>,
         samples: u32,
         scale: u32,
@@ -242,6 +259,7 @@ impl Recorder {
     ) {
         self.end_pass();
         self.color = color;
+        self.color_format = color_format;
         self.depth = depth;
         self.samples = samples;
         self.scale = scale as f32;
@@ -458,25 +476,6 @@ impl Recorder {
             pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        self.recorded = true;
-    }
-
-    pub fn resolve(&mut self, source: &wgpu::TextureView, target: &wgpu::TextureView) {
-        self.end_pass();
-        self.encoder()
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("resolve"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: source,
-                    depth_slice: None,
-                    resolve_target: Some(target),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
         self.recorded = true;
     }
 

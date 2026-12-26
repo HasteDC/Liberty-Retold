@@ -10,6 +10,7 @@ use liberty_platform::{GameWindow, Log, Rectangle, SurfaceTarget};
 use crate::interop::{GpuContext, Recorder, RecorderRef, Viewport, next_resource_id};
 use crate::output_mode::OutputMode;
 use crate::shaders::ShaderCode;
+use crate::world_image::WorldImage;
 use crate::{AntiAliasing, PixelRectangle};
 use glam::Vec4;
 
@@ -38,11 +39,12 @@ const ADAPTER_CHOICES: [(wgpu::Backends, bool); 3] = [
     (wgpu::Backends::all(), true),
 ];
 
-struct WorldTarget {
-    color: wgpu::TextureView,
-    depth: wgpu::TextureView,
-    anti_aliasing: AntiAliasing,
-    downsample: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ClearKey {
+    depth: bool,
+    color: bool,
+    format: wgpu::TextureFormat,
+    samples: u32,
 }
 
 pub(crate) struct GraphicsDevice {
@@ -59,7 +61,7 @@ pub(crate) struct GraphicsDevice {
     color_view: Option<wgpu::TextureView>,
     depth_texture: Option<wgpu::Texture>,
     depth_view: Option<wgpu::TextureView>,
-    world: Option<WorldTarget>,
+    world: Option<WorldImage>,
     world_bound: bool,
 
     screen_module: wgpu::ShaderModule,
@@ -68,7 +70,7 @@ pub(crate) struct GraphicsDevice {
     present_pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     present_groups: Option<[wgpu::BindGroup; 2]>,
     clear_pipeline_layout: wgpu::PipelineLayout,
-    clear_pipelines: HashMap<(bool, bool, u32), (u64, wgpu::RenderPipeline)>,
+    clear_pipelines: HashMap<ClearKey, (u64, wgpu::RenderPipeline)>,
     clear_group: wgpu::BindGroup,
     gamma_texture: wgpu::Texture,
     gamma_view: wgpu::TextureView,
@@ -97,10 +99,6 @@ impl GraphicsDevice {
     /** Lists the video modes of the main window's monitor, empty until the window exists. */
     pub fn modes(&self) -> Vec<OutputMode> {
         Self::read_modes()
-    }
-
-    pub fn color_format(&self) -> wgpu::TextureFormat {
-        COLOR_FORMAT
     }
 
     pub fn depth_format(&self) -> wgpu::TextureFormat {
@@ -434,26 +432,14 @@ impl GraphicsDevice {
     }
 
     pub fn supports(&self, anti_aliasing: AntiAliasing, width: u32, height: u32) -> bool {
-        let features = self.context.device.features();
-        let flags = |format: wgpu::TextureFormat| {
-            if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
-                self.context
-                    .adapter
-                    .get_texture_format_features(format)
-                    .flags
-            } else {
-                format.guaranteed_format_features(features).flags
-            }
-        };
         let (samples, scale) = (anti_aliasing.samples(), anti_aliasing.scale());
         width * scale <= self.max_texture_size
             && height * scale <= self.max_texture_size
-            && (samples == 1
-                || flags(COLOR_FORMAT)
-                    .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE))
-            && [COLOR_FORMAT, DEPTH_FORMAT]
-                .into_iter()
-                .all(|format| flags(format).sample_count_supported(samples))
+            && WorldImage::format_for(&self.context, anti_aliasing).is_some()
+            && self
+                .context
+                .format_flags(DEPTH_FORMAT)
+                .sample_count_supported(samples)
     }
 
     /** Lists the distinct video modes of the main window's monitor. */
@@ -527,8 +513,7 @@ impl GraphicsDevice {
         self.depth_view = Some(depth_texture.create_view(&wgpu::TextureViewDescriptor::default()));
         self.color_texture = Some(color_texture);
         self.depth_texture = Some(depth_texture);
-        self.world =
-            (anti_aliasing != AntiAliasing::Off).then(|| self.create_world_target(anti_aliasing));
+        self.world = WorldImage::new(&self.context, width, height, anti_aliasing);
 
         if target_window != 0 && !self.create_swap_chain(target_window) {
             self.destroy_targets();
@@ -538,85 +523,15 @@ impl GraphicsDevice {
         self.color_view.is_some() && self.depth_view.is_some()
     }
 
-    fn create_world_target(&self, anti_aliasing: AntiAliasing) -> WorldTarget {
-        let scale = anti_aliasing.scale();
-        let size = wgpu::Extent3d {
-            width: self.width * scale,
-            height: self.height * scale,
-            depth_or_array_layers: 1,
-        };
-        let sampled = if scale > 1 {
-            wgpu::TextureUsages::TEXTURE_BINDING
-        } else {
-            wgpu::TextureUsages::empty()
-        };
-        let target = |label, format, usage: wgpu::TextureUsages| {
-            let texture = self
-                .context
-                .device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size,
-                    mip_level_count: 1,
-                    sample_count: anti_aliasing.samples(),
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                    view_formats: &[],
-                });
-            texture.create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        let color = target("world target", COLOR_FORMAT, sampled);
-        let depth = target("world depth", DEPTH_FORMAT, wgpu::TextureUsages::empty());
-        let downsample = (scale > 1).then(|| {
-            let group = self
-                .context
-                .device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("downsample"),
-                    layout: &self.present_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&color),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(&self.gamma_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(&self.point_sampler),
-                        },
-                    ],
-                });
-            (
-                self.screen_pipeline(
-                    "downsample",
-                    "downsample_pixel_main",
-                    COLOR_FORMAT,
-                    &[("scale", scale as f64)],
-                ),
-                group,
-            )
-        });
-        WorldTarget {
-            color,
-            depth,
-            anti_aliasing,
-            downsample,
-        }
-    }
-
     pub fn begin_world(&mut self) {
         if let Some(world) = &self.world {
-            let (samples, scale) = (world.anti_aliasing.samples(), world.anti_aliasing.scale());
             self.recorder.borrow_mut().set_targets(
                 Some(world.color.clone()),
+                world.format,
                 Some(world.depth.clone()),
-                samples,
-                scale,
-                [self.width * scale, self.height * scale],
+                world.anti_aliasing.samples(),
+                world.anti_aliasing.scale(),
+                world.size,
             );
             self.world_bound = true;
         }
@@ -627,20 +542,16 @@ impl GraphicsDevice {
             return false;
         }
         if let (Some(world), Some(target)) = (&self.world, &self.color_view) {
-            let mut recorder = self.recorder.borrow_mut();
-            match &world.downsample {
-                Some((pipeline, group)) => {
-                    let viewport = Viewport {
-                        width: self.width as f32,
-                        height: self.height as f32,
-                        min_depth: 0.0,
-                        max_depth: 1.0,
-                        ..Viewport::default()
-                    };
-                    recorder.present(target, pipeline, group, &viewport);
-                }
-                None => recorder.resolve(&world.color, target),
-            }
+            let viewport = Viewport {
+                width: self.width as f32,
+                height: self.height as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+                ..Viewport::default()
+            };
+            self.recorder
+                .borrow_mut()
+                .present(target, &world.pipeline, &world.group, &viewport);
         }
         self.bind_targets();
         true
@@ -717,7 +628,7 @@ impl GraphicsDevice {
         self.recorder.borrow_mut().submit();
         self.recorder
             .borrow_mut()
-            .set_targets(None, None, 1, 1, [0, 0]);
+            .set_targets(None, COLOR_FORMAT, None, 1, 1, [0, 0]);
         self.present_groups = None;
         self.surface_config = None;
         self.color_view = None;
@@ -734,6 +645,7 @@ impl GraphicsDevice {
     pub fn bind_targets(&mut self) {
         self.recorder.borrow_mut().set_targets(
             self.color_view.clone(),
+            COLOR_FORMAT,
             self.depth_view.clone(),
             1,
             1,
@@ -769,7 +681,15 @@ impl GraphicsDevice {
             .queue
             .write_buffer(&self.clear_values, 0, bytemuck::cast_slice(&values));
 
-        let key = (clear_depth, clear_color, self.recorder.borrow().samples());
+        let key = {
+            let recorder = self.recorder.borrow();
+            ClearKey {
+                depth: clear_depth,
+                color: clear_color,
+                format: recorder.color_format(),
+                samples: recorder.samples(),
+            }
+        };
         if !self.clear_pipelines.contains_key(&key) {
             let pipeline = self.create_clear_pipeline(key);
             self.clear_pipelines
@@ -789,10 +709,7 @@ impl GraphicsDevice {
             .draw_screen((*id, pipeline), &self.clear_group, &viewport);
     }
 
-    fn create_clear_pipeline(
-        &self,
-        (clear_depth, clear_color, samples): (bool, bool, u32),
-    ) -> wgpu::RenderPipeline {
+    fn create_clear_pipeline(&self, key: ClearKey) -> wgpu::RenderPipeline {
         self.context
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -809,9 +726,9 @@ impl GraphicsDevice {
                     entry_point: Some("clear_pixel_main"),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR_FORMAT,
+                        format: key.format,
                         blend: None,
-                        write_mask: if clear_color {
+                        write_mask: if key.color {
                             wgpu::ColorWrites::ALL
                         } else {
                             wgpu::ColorWrites::empty()
@@ -824,13 +741,13 @@ impl GraphicsDevice {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(clear_depth),
+                    depth_write_enabled: Some(key.depth),
                     depth_compare: Some(wgpu::CompareFunction::Always),
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: samples,
+                    count: key.samples,
                     ..Default::default()
                 },
                 multiview_mask: None,
@@ -872,51 +789,58 @@ impl GraphicsDevice {
         );
     }
 
-    fn screen_pipeline(
-        &self,
-        label: &str,
-        entry_point: &str,
+    /** A pipeline that covers its target with one of a module's pixel shaders, given as (label, entry point). */
+    pub fn screen_pipeline(
+        device: &wgpu::Device,
+        module: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        (label, entry_point): (&str, &str),
         format: wgpu::TextureFormat,
         constants: &[(&str, f64)],
     ) -> wgpu::RenderPipeline {
-        self.context
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&self.present_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &self.screen_module,
-                    entry_point: Some("screen_vertex_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.screen_module,
-                    entry_point: Some(entry_point),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("screen_vertex_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants,
                     ..Default::default()
                 },
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 
     fn present_pipeline(&mut self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
         if !self.present_pipelines.contains_key(&format) {
-            let pipeline = self.screen_pipeline("present", "present_pixel_main", format, &[]);
+            let pipeline = Self::screen_pipeline(
+                &self.context.device,
+                &self.screen_module,
+                &self.present_pipeline_layout,
+                ("present", "present_pixel_main"),
+                format,
+                &[],
+            );
             self.present_pipelines.insert(format, pipeline);
         }
         &self.present_pipelines[&format]

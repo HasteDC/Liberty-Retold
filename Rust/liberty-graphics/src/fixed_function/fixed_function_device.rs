@@ -101,7 +101,6 @@ pub(crate) struct FixedFunctionDevice {
     defaults: wgpu::Buffer,
     dummy_plane: wgpu::TextureView,
     dummy_cube: wgpu::TextureView,
-    color_format: wgpu::TextureFormat,
     depth_format: wgpu::TextureFormat,
     constant_alignment: u64,
     constant_data: [Vec<u8>; 4],
@@ -230,7 +229,6 @@ impl FixedFunctionDevice {
             defaults,
             dummy_plane,
             dummy_cube,
-            color_format: device.color_format(),
             depth_format: device.depth_format(),
             constant_alignment,
             constant_data: CONSTANT_SIZES.map(|size| vec![0u8; size as usize]),
@@ -932,15 +930,19 @@ impl FixedFunctionDevice {
         indices: Option<(u64, &wgpu::Buffer, u64)>,
         call: DrawCall,
     ) {
+        let (color_format, samples) = {
+            let recorder = self.recorder.borrow();
+            (recorder.color_format(), recorder.samples())
+        };
         let key = PipelineKey {
             blend: output.blend,
             depth_stencil: output.depth_stencil,
             rasterizer: output.rasterizer,
             vertex_format,
             topology,
-            color_format: self.color_format,
+            color_format,
             depth_format: self.depth_format,
-            samples: self.recorder.borrow().samples(),
+            samples,
         };
         let pipeline_id = self.pipeline(key);
         let (constants_id, constant_offsets) = self.constants_binding();

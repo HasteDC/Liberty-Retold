@@ -40,6 +40,7 @@ mod texture_operation;
 mod texture_transform_flags;
 mod vertex_buffer_description;
 mod vertex_item;
+mod world_image;
 
 pub(crate) mod fixed_function;
 pub mod interop;

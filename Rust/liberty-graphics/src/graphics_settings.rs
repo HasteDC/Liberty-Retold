@@ -14,6 +14,11 @@ impl GraphicsSettings {
         Self::number("Trace", 0)
     }
 
+    /** Whether the world is drawn in high range where the device can. */
+    pub fn high_range() -> bool {
+        Self::number("HighRange", 1) != 0
+    }
+
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,
