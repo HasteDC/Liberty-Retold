@@ -1,5 +1,6 @@
 use crate::common::EngineLight;
 use crate::common::EngineLightBase;
+use crate::common::ListedLights;
 use crate::common::Required;
 use crate::common::Rgb;
 use crate::common::engine_light_delete;
@@ -12,6 +13,7 @@ use crate::flight::LightTree;
 use crate::flight::LightTreeEntry;
 use crate::flight::LightTreeNode;
 use glam::{Affine3, Vec2, Vec3, Vec3Swizzles};
+use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::scene::DestroyedHandler;
 use liberty_engine::scene::EngineInstance;
 use liberty_files::ini::IniReader;
@@ -26,6 +28,7 @@ use std::rc::Weak;
 thread_local! {
     static GAME_LIGHT_TREE: Rc<LightTree> = GameLightBase::initial_tree();
     static GAME_LIGHT_LIGHTS: Rc<GameLightList> = GameLightBase::initial_lights();
+    static GAME_LIGHT_AMBIENT: RefCell<Vec<Rc<dyn GameLight>>> = RefCell::default();
 }
 
 pub struct GameLightBase {
@@ -156,6 +159,41 @@ impl GameLightBase {
     }
     pub fn clear_tree() {
         Self::tree().clear();
+    }
+    /** Lists the lights of the system, which its objects are then drawn with. */
+    pub fn list_lights(camera: &Rc<dyn IRenderCamera>) {
+        let mut lights: Vec<Rc<dyn GameLight>> = Vec::new();
+        let mut light = None;
+        while Self::lights().traverse(&mut light) {
+            lights.extend(light.clone());
+        }
+        // These change the ambient color of a whole object.
+        let ambient = lights
+            .extract_if(.., |light| {
+                light.engine_light_base().r#type.get() == LightType::Ambient
+            })
+            .collect();
+        GAME_LIGHT_AMBIENT.set(ambient);
+        ListedLights::give(lights.into_iter().map(|light| (light as _, 0)), camera);
+    }
+    /** Has the listed lights shine on an object that is drawn next. */
+    pub fn select_listed_lights(
+        camera: Option<&Rc<dyn IRenderCamera>>,
+        position: Vec3,
+        radius: f32,
+        include_effect_lights: bool,
+    ) {
+        let mut ambient: Vec<Option<Rc<dyn EngineLight>>> =
+            GAME_LIGHT_AMBIENT.with_borrow(|lights| {
+                lights
+                    .iter()
+                    .filter(|light| light.reaches(position, radius))
+                    .map(|light| Some(light.clone() as _))
+                    .collect()
+            });
+        let count = ambient.len() as u32;
+        EngineLightBase::update_all(&mut ambient, count, camera, Some(position));
+        ListedLights::select(0, include_effect_lights);
     }
     pub fn find_near(
         lights: &mut [Option<Rc<dyn EngineLight>>],

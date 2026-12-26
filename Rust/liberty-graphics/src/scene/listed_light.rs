@@ -1,0 +1,22 @@
+use std::rc::Rc;
+
+use crate::Light;
+
+/** One of the lights of a scene, which are given to the pipeline together, and not for every object. */
+#[derive(Clone, Debug, Default)]
+pub struct ListedLight {
+    pub light: Light,
+    /** It shines on objects of the same group. */
+    pub group: u8,
+    pub from_effect: bool,
+    /** How much of the light is left at `CURVE_STEPS` even steps from its position to its range. A directional light
+    with a curve, such as a sun, shines from its position. */
+    pub curve: Option<Rc<[f32]>>,
+}
+
+impl ListedLight {
+    pub const CURVE_STEPS: usize = 120;
+
+    /** How far a light shines, in ranges: it fades out behind its range, because many lights are still bright there. */
+    pub const REACH: f32 = 1.25;
+}

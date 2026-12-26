@@ -7,12 +7,11 @@ use crate::fixed_function::{
     RasterizerKey, SamplerKey, StageConstants, TextureGroupKey, TransformConstants, WorldTransform,
 };
 use crate::graphics_device::GraphicsDevice;
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawCall, Viewport};
 use crate::state_tables::StateTables;
 use crate::{
-    CompareFunction, Material, MaterialColorSource, PipelineLight, PipelineTexture, RenderPipeline,
-    RenderStates, ScreenArea, StageStates, TextureFilter,
+    CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
+    PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates, TextureFilter,
 };
 use glam::{Mat4, Vec4};
 
@@ -68,7 +67,7 @@ pub(crate) struct FixedFunctionState {
     bound_textures: [Option<BoundTexture>; STAGE_COUNT],
     bound_samplers: [Option<(u64, wgpu::Sampler)>; STAGE_COUNT],
     texture_group: Option<TextureGroupKey>,
-    pixel_lighting: bool,
+    light_selection: Option<LightSelection>,
 }
 
 impl FixedFunctionState {
@@ -102,7 +101,7 @@ impl FixedFunctionState {
             bound_textures: std::array::from_fn(|_| None),
             bound_samplers: std::array::from_fn(|_| None),
             texture_group: None,
-            pixel_lighting: GraphicsSettings::pixel_lighting(),
+            light_selection: None,
         }
     }
 
@@ -213,6 +212,7 @@ impl FixedFunctionState {
         for light in &self.light_slots {
             light.switch_off();
         }
+        self.light_selection = None;
         self.invalidate();
     }
 
@@ -300,6 +300,38 @@ impl FixedFunctionState {
         self.lighting_dirty = true;
     }
 
+    /** Whether the light on what is drawn now can be worked out for every pixel. */
+    pub fn lights_pixels(&self, device: &GraphicsDevice) -> bool {
+        device.in_world()
+            && self
+                .functions
+                .as_ref()
+                .is_some_and(|functions| functions.scene.is_some())
+    }
+
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>) {
+        if let Some(scene) = &mut self.functions().scene {
+            scene.lights.set_lights(lights);
+        }
+    }
+
+    pub fn select_listed_lights(&mut self, selection: Option<LightSelection>) {
+        if self.light_selection != selection {
+            self.light_selection = selection;
+            self.lighting_dirty = true;
+        }
+    }
+
+    fn prepare_listed_lights(&mut self, device: &GraphicsDevice) {
+        let (projection, view) = (self.projection, self.view);
+        let selected = self.light_selection.is_some();
+        if let Some(scene) = &mut self.functions().scene
+            && (selected || scene.lights.group().is_none())
+        {
+            scene.lights.prepare(device.recorder(), projection, view);
+        }
+    }
+
     pub fn destroy_light(&mut self, light: &PipelineLight) {
         self.light_slots[light.index() as usize] = PipelineLight::none();
         self.lighting_dirty |= light.enabled();
@@ -320,10 +352,12 @@ impl FixedFunctionState {
             self.write_output_states();
             self.output_dirty = false;
         }
-        self.output.pixel_lighting = self.pixel_lighting
+        self.output.pixel_lighting = self.lights_pixels(device)
             && self.render.lighting
-            && device.in_world()
             && (vertex_format & VertexFormat::PositionKindMask) != VertexFormat::XyzRhw;
+        if self.output.pixel_lighting {
+            self.prepare_listed_lights(device);
+        }
         if self.transforms_dirty {
             self.write_transforms();
             self.transforms_dirty = false;
@@ -546,6 +580,14 @@ impl FixedFunctionState {
             LightingConstants::COLOR_VERTEX
         } else {
             0
+        }) | self.light_selection.map_or(0, |selection| {
+            LightingConstants::LISTED
+                | if selection.effects {
+                    LightingConstants::EFFECTS
+                } else {
+                    0
+                }
+                | (selection.group as u32) << LightingConstants::GROUP_SHIFT
         });
         constants.material_sources = (self.render.diffuse_material_source.0 & 3)
             | (self.render.ambient_material_source.0 & 3) << 2
@@ -707,26 +749,7 @@ impl FixedFunctionState {
 
         let count = enabled.len().min(FixedFunctionConstants::LIGHTS);
         for (index, light) in enabled.iter().take(count).enumerate() {
-            let light = light.values();
-            let position = self.view.transform_point3(light.position);
-            let mut direction = self.view.transform_vector3(light.direction);
-            if direction.length_squared() > 0.0 {
-                direction = direction.normalize();
-            }
-            constants.lights[index] = LightConstants {
-                position: position.extend(light.r#type.0 as f32),
-                direction: direction.extend(light.range),
-                diffuse: light.diffuse,
-                specular: light.specular,
-                ambient: light.ambient,
-                attenuation: Vec4::new(
-                    light.constant_attenuation,
-                    light.linear_attenuation,
-                    light.quadratic_attenuation,
-                    light.falloff,
-                ),
-                spot: Vec4::new((light.theta / 2.0).cos(), (light.phi / 2.0).cos(), 0.0, 0.0),
-            };
+            constants.lights[index] = LightConstants::new(&light.values(), self.view);
         }
         constants.light_count = count as u32;
     }

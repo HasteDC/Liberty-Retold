@@ -1058,6 +1058,7 @@ impl SpaceSpaceEnvironment {
             DisplayManager::begin_world();
             if let Some(camera) = self.current_camera() {
                 camera.setup();
+                GameLightBase::list_lights(&(camera.clone() as Rc<dyn IRenderCamera>));
                 camera.render();
             }
             DisplayManager::end_world();

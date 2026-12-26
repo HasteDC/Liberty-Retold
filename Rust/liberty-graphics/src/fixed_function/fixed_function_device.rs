@@ -11,7 +11,9 @@ use crate::fixed_function::{
     PixelConstants, RasterizerKey, SamplerKey, TransformConstants,
 };
 use crate::graphics_device::GraphicsDevice;
+use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, next_resource_id};
+use crate::scene::SceneLights;
 use crate::shaders::ShaderCode;
 use crate::{
     BlendFactor, BlendOperation, CompareFunction, CullMode, FillMode, StencilOperation,
@@ -94,11 +96,18 @@ pub(crate) type TextureGroupKey = (
     [u64; FixedFunctionConstants::STAGES],
 );
 
+pub(crate) struct SceneShading {
+    pub lights: SceneLights,
+    module: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+}
+
 pub(crate) struct FixedFunctionDevice {
     context: Rc<GpuContext>,
     recorder: RecorderRef,
     module: wgpu::ShaderModule,
-    scene_module: wgpu::ShaderModule,
+    /** What lights every pixel, if the device can and the settings do not forbid it. */
+    pub scene: Option<SceneShading>,
     constants_layout: wgpu::BindGroupLayout,
     textures_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
@@ -131,7 +140,6 @@ impl FixedFunctionDevice {
             })
         };
         let module = shader("FixedFunction");
-        let scene_module = shader("Scene");
 
         let constant_entries: Vec<wgpu::BindGroupLayoutEntry> = (0..4)
             .map(|slot| wgpu::BindGroupLayoutEntry {
@@ -192,6 +200,22 @@ impl FixedFunctionDevice {
             bind_group_layouts: &[Some(&constants_layout), Some(&textures_layout)],
             immediate_size: 0,
         });
+        let scene = GraphicsSettings::pixel_lighting()
+            .then(|| SceneLights::new(&context))
+            .flatten()
+            .map(|lights| SceneShading {
+                module: shader("Scene"),
+                pipeline_layout: gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("scene"),
+                    bind_group_layouts: &[
+                        Some(&constants_layout),
+                        Some(&textures_layout),
+                        Some(&lights.layout),
+                    ],
+                    immediate_size: 0,
+                }),
+                lights,
+            });
 
         let mut values = vec![0u8; DEFAULTS_SIZE as usize];
         values[DEFAULT_DIFFUSE_OFFSET as usize..DEFAULT_DIFFUSE_OFFSET as usize + 4]
@@ -231,7 +255,7 @@ impl FixedFunctionDevice {
         FixedFunctionDevice {
             recorder: device.recorder().clone(),
             module,
-            scene_module,
+            scene,
             constants_layout,
             textures_layout,
             pipeline_layout,
@@ -786,10 +810,23 @@ impl FixedFunctionDevice {
                 attributes: &layout.defaults,
             }),
         ];
-        let (module, vertex_entry, pixel_entry) = if key.pixel_lighting {
-            (&self.scene_module, "scene_vertex_main", "scene_pixel_main")
-        } else {
-            (&self.module, "vertex_main", "pixel_main")
+        let scene_constants = SceneLights::shader_constants();
+        let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
+        let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
+            Some(scene) => (
+                &scene.module,
+                &scene.pipeline_layout,
+                "scene_vertex_main",
+                "scene_pixel_main",
+                scene_constants.as_slice(),
+            ),
+            None => (
+                &self.module,
+                &self.pipeline_layout,
+                "vertex_main",
+                "pixel_main",
+                [].as_slice(),
+            ),
         };
         let strip = matches!(
             key.topology,
@@ -800,7 +837,7 @@ impl FixedFunctionDevice {
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("fixed function"),
-                    layout: Some(&self.pipeline_layout),
+                    layout: Some(pipeline_layout),
                     vertex: wgpu::VertexState {
                         module,
                         entry_point: Some(vertex_entry),
@@ -810,7 +847,10 @@ impl FixedFunctionDevice {
                     fragment: Some(wgpu::FragmentState {
                         module,
                         entry_point: Some(pixel_entry),
-                        compilation_options: Default::default(),
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants: pixel_constants,
+                            ..Default::default()
+                        },
                         targets: &[Some(wgpu::ColorTargetState {
                             format: key.color_format,
                             blend: blend.blend,
@@ -975,6 +1015,11 @@ impl FixedFunctionDevice {
             constants: (constants_id, constants),
             constant_offsets,
             textures: (*texture_id, textures),
+            lights: self
+                .scene
+                .as_ref()
+                .filter(|_| output.pixel_lighting)
+                .and_then(|scene| scene.lights.group()),
             vertices,
             defaults: &self.defaults,
             indices,

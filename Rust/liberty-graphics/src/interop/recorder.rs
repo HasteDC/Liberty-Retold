@@ -141,6 +141,7 @@ pub(crate) struct DrawBindings<'a> {
     pub constants: (u64, &'a wgpu::BindGroup),
     pub constant_offsets: [u32; 4],
     pub textures: (u64, &'a wgpu::BindGroup),
+    pub lights: Option<(u64, &'a wgpu::BindGroup)>,
     pub vertices: (u64, &'a wgpu::Buffer, u64),
     pub defaults: &'a wgpu::Buffer,
     pub indices: Option<(u64, &'a wgpu::Buffer, u64)>,
@@ -165,6 +166,7 @@ struct PassBindings {
     pipeline: Option<u64>,
     constants: Option<(u64, [u32; 4])>,
     textures: Option<u64>,
+    lights: Option<u64>,
     vertices: Option<(u64, u64)>,
     defaults: bool,
     indices: Option<(u64, u64)>,
@@ -189,6 +191,7 @@ pub(crate) struct Recorder {
     pub vertex_ring: UploadRing,
     pub index_ring: UploadRing,
     pub constant_rings: [UploadRing; 4],
+    pub storage_ring: UploadRing,
 }
 
 impl Recorder {
@@ -197,6 +200,7 @@ impl Recorder {
         vertex_ring_size: u64,
         index_ring_size: u64,
         constant_ring_size: u64,
+        storage_ring_size: u64,
     ) -> Self {
         let constants = || {
             UploadRing::new(
@@ -225,6 +229,11 @@ impl Recorder {
             ),
             index_ring: UploadRing::new(index_ring_size, wgpu::BufferUsages::INDEX, "upload ring"),
             constant_rings: [constants(), constants(), constants(), constants()],
+            storage_ring: UploadRing::new(
+                storage_ring_size,
+                wgpu::BufferUsages::STORAGE,
+                "storage ring",
+            ),
         }
     }
 
@@ -376,6 +385,12 @@ impl Recorder {
             pass.set_bind_group(1, bindings.textures.1, &[]);
             bound.textures = Some(bindings.textures.0);
         }
+        if let Some((id, group)) = bindings.lights
+            && bound.lights != Some(id)
+        {
+            pass.set_bind_group(2, group, &[]);
+            bound.lights = Some(id);
+        }
         if bound.vertices != Some((bindings.vertices.0, bindings.vertices.2)) {
             pass.set_vertex_buffer(0, bindings.vertices.1.slice(bindings.vertices.2..));
             bound.vertices = Some((bindings.vertices.0, bindings.vertices.2));
@@ -487,6 +502,7 @@ impl Recorder {
         for ring in self.constant_rings.iter_mut() {
             ring.submit(&queue);
         }
+        self.storage_ring.submit(&queue);
         if let Some(encoder) = self.encoder.take() {
             queue.submit([encoder.finish()]);
         }

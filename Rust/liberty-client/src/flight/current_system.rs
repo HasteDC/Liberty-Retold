@@ -8,6 +8,7 @@ use crate::common::EngineCameraBase;
 use crate::common::EngineLightBase;
 use crate::common::FrameTiming;
 use crate::common::GlCapability;
+use crate::common::ListedLights;
 use crate::common::OpenGl;
 use crate::common::Rgb;
 use crate::common::ShapeMap;
@@ -740,6 +741,11 @@ impl CurrentSystem {
         }
 
         EngineLightBase::set_ambient(light);
+
+        if ListedLights::are_used() {
+            GameLightBase::select_listed_lights(camera, position, radius, include_effect_lights);
+            return;
+        }
 
         let mut lights = vec![None; Self::MAX_OBJECT_LIGHTS as usize];
         let count = GameLightBase::find_near(

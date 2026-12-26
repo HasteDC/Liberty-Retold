@@ -19,6 +19,7 @@ pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth2
 const VERTEX_RING_SIZE: u64 = 4 << 20;
 const INDEX_RING_SIZE: u64 = 1 << 20;
 const CONSTANT_RING_SIZE: u64 = 256 << 10;
+const STORAGE_RING_SIZE: u64 = 256 << 10;
 const WANTED_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_BC
     .union(wgpu::Features::POLYGON_MODE_LINE)
     .union(wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER)
@@ -355,6 +356,7 @@ impl GraphicsDevice {
             VERTEX_RING_SIZE,
             INDEX_RING_SIZE,
             CONSTANT_RING_SIZE,
+            STORAGE_RING_SIZE,
         )));
         GraphicsDevice {
             context,

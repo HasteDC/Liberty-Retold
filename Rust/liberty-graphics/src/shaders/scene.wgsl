@@ -26,11 +26,41 @@ struct Surface {
     @location(12) normal: vec4<f32>,
 };
 
+// What the lights add up to at a point.
 struct Light {
     ambient: vec3<f32>,
     diffuse: vec3<f32>,
     specular: vec3<f32>,
 };
+
+// A light of the whole scene. The grid divides the view into cells, each with the lights that reach it.
+struct ListedLight {
+    light: LightData,
+    group: u32,
+    from_effect: u32,
+    curve: u32,
+    padding: u32,
+};
+
+// Set in lighting_flags beside the LIGHTING flags: whether the listed lights shine on this draw, whether those of
+// effects do too, and from LIGHTING_GROUP_SHIFT on the group of the lights that do.
+const LIGHTING_LISTED: u32 = 32u;
+const LIGHTING_EFFECTS: u32 = 64u;
+const LIGHTING_GROUP_SHIFT: u32 = 8u;
+
+override GRID_COLUMNS: u32;
+override GRID_ROWS: u32;
+override GRID_SLICES: u32;
+override GRID_FIRST_DEPTH: f32;
+override GRID_SLICES_PER_OCTAVE: f32;
+override CURVE_STEPS: u32;
+override LIGHT_REACH: f32;
+
+@group(2) @binding(0) var<storage, read> listed_lights: array<ListedLight>;
+// The first entry and the number of entries of every cell, and last of the lights that reach all cells.
+@group(2) @binding(1) var<storage, read> grid_cells: array<vec2<u32>>;
+@group(2) @binding(2) var<storage, read> grid_entries: array<u32>;
+@group(2) @binding(3) var<storage, read> light_curves: array<f32>;
 
 @vertex
 fn scene_vertex_main(input: VertexInput) -> SceneVertex {
@@ -48,48 +78,104 @@ fn scene_vertex_main(input: VertexInput) -> SceneVertex {
         vertex.fog, position, vec4<f32>(direction, select(size, 1.0, normalized)));
 }
 
-// The part of a light that reaches a point, given the direction and the distance to the light.
-fn light_reaching(light: LightData, to_light: vec3<f32>, distance: f32) -> f32 {
+// What is left at a distance of a light that stops at its range. Many are still bright there, so that they fade out
+// behind it instead of ending in an edge.
+fn left_at_range(distance: f32, range: f32) -> f32 {
+    let behind = saturate1((distance / max(range, 1e-6) - 1.0) / (LIGHT_REACH - 1.0));
+    return 1.0 - behind * behind * (3.0 - 2.0 * behind);
+}
+
+fn curve_value(curve: u32, share: f32) -> f32 {
+    let place = saturate1(share) * f32(CURVE_STEPS);
+    let step = min(u32(place), CURVE_STEPS - 1u);
+    let low = (curve - 1u) * (CURVE_STEPS + 1u) + step;
+    return mix(light_curves[low], light_curves[low + 1u], place - f32(step));
+}
+
+fn attenuation_at(light: LightData, distance: f32) -> f32 {
     let divisor = light.attenuation.x + light.attenuation.y * distance + light.attenuation.z * distance * distance;
-    let attenuation = select(1.0, 1.0 / divisor, divisor > 0.0);
-    if (u32(light.position.w) != LIGHT_SPOT) {
-        return attenuation;
-    }
+    return select(1.0, 1.0 / divisor, divisor > 0.0);
+}
+
+fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
     let rho = dot(-light.direction.xyz, to_light);
     if (rho <= light.spot.y) {
         return 0.0;
     }
     if (rho <= light.spot.x) {
-        return attenuation * pow((rho - light.spot.y) / (light.spot.x - light.spot.y), light.attenuation.w);
+        return pow((rho - light.spot.y) / (light.spot.x - light.spot.y), light.attenuation.w);
     }
-    return attenuation;
+    return 1.0;
+}
+
+// Adds a light. One with a curve shines from its position, even if it is directional.
+fn add_light(sum: ptr<function, Light>, light: LightData, curve: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>) {
+    let kind = u32(light.position.w);
+    var to_light = -light.direction.xyz;
+    var reaching = 1.0;
+    if (kind != LIGHT_DIRECTIONAL || curve != 0u) {
+        let offset = light.position.xyz - position;
+        let distance = length(offset);
+        let range = light.direction.w;
+        if (distance > range * LIGHT_REACH) {
+            return;
+        }
+        to_light = select(vec3<f32>(0.0), offset / distance, distance > 0.0);
+        reaching = left_at_range(distance, range);
+        if (kind != LIGHT_DIRECTIONAL) {
+            reaching *= attenuation_at(light, distance);
+        }
+        if (kind == LIGHT_SPOT) {
+            reaching *= cone_share(light, to_light);
+        }
+        if (curve != 0u) {
+            reaching *= curve_value(curve, distance / range);
+        }
+    }
+    (*sum).ambient += light.ambient.rgb * reaching;
+    let lambert = dot(normal, to_light);
+    if (lambert > 0.0) {
+        (*sum).diffuse += light.diffuse.rgb * lambert * reaching;
+        let highlight = dot(normal, normalize(to_light + eye));
+        if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u && highlight > 0.0) {
+            (*sum).specular += light.specular.rgb * pow(highlight, lighting.material_power) * reaching;
+        }
+    }
+}
+
+// The cell of a point seen from the camera, as in light_grid.rs.
+fn grid_cell(position: vec3<f32>) -> u32 {
+    let clip = transforms.projection * vec4<f32>(position, 1.0);
+    let place = (clip.xy / clip.w * 0.5 + 0.5) * vec2<f32>(f32(GRID_COLUMNS), f32(GRID_ROWS));
+    let last = vec2<f32>(f32(GRID_COLUMNS - 1u), f32(GRID_ROWS - 1u));
+    let cell = vec2<u32>(clamp(place, vec2<f32>(0.0), last));
+    let depth = (log2(clip.w) - GRID_FIRST_DEPTH) * GRID_SLICES_PER_OCTAVE;
+    let slice = u32(clamp(depth, 0.0, f32(GRID_SLICES - 1u)));
+    return (slice * GRID_ROWS + cell.y) * GRID_COLUMNS + cell.x;
+}
+
+fn add_cell(sum: ptr<function, Light>, cell: u32, position: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>) {
+    let effects = (lighting.lighting_flags & LIGHTING_EFFECTS) != 0u;
+    let group = lighting.lighting_flags >> LIGHTING_GROUP_SHIFT;
+    let first = grid_cells[cell].x;
+    let end = first + grid_cells[cell].y;
+    for (var entry = first; entry < end; entry++) {
+        let index = grid_entries[entry];
+        if (listed_lights[index].group == group && (effects || listed_lights[index].from_effect == 0u)) {
+            add_light(sum, listed_lights[index].light, listed_lights[index].curve, position, normal, eye);
+        }
+    }
 }
 
 fn light_at(position: vec3<f32>, normal: vec3<f32>) -> Light {
     let eye = select(vec3<f32>(0.0, 0.0, -1.0), -normalize(position), (lighting.lighting_flags & LIGHTING_LOCAL_VIEWER) != 0u);
     var sum = Light(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     for (var index = 0u; index < lighting.light_count; index++) {
-        let light = lighting.lights[index];
-        var to_light = -light.direction.xyz;
-        var reaching = 1.0;
-        if (u32(light.position.w) != LIGHT_DIRECTIONAL) {
-            let offset = light.position.xyz - position;
-            let distance = length(offset);
-            if (distance > light.direction.w) {
-                continue;
-            }
-            to_light = select(vec3<f32>(0.0), offset / distance, distance > 0.0);
-            reaching = light_reaching(light, to_light, distance);
-        }
-        sum.ambient += light.ambient.rgb * reaching;
-        let lambert = dot(normal, to_light);
-        if (lambert > 0.0) {
-            sum.diffuse += light.diffuse.rgb * lambert * reaching;
-            let highlight = dot(normal, normalize(to_light + eye));
-            if ((lighting.lighting_flags & LIGHTING_SPECULAR) != 0u && highlight > 0.0) {
-                sum.specular += light.specular.rgb * pow(highlight, lighting.material_power) * reaching;
-            }
-        }
+        add_light(&sum, lighting.lights[index], 0u, position, normal, eye);
+    }
+    if ((lighting.lighting_flags & LIGHTING_LISTED) != 0u) {
+        add_cell(&sum, GRID_COLUMNS * GRID_ROWS * GRID_SLICES, position, normal, eye);
+        add_cell(&sum, grid_cell(position), position, normal, eye);
     }
     return sum;
 }

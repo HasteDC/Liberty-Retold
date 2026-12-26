@@ -2,6 +2,7 @@ use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::common::EngineLight;
 use crate::common::EngineLightBase;
+use crate::common::ListedLights;
 use crate::common::Rgb;
 use crate::common::Rgba;
 use glam::Vec3;
@@ -86,6 +87,14 @@ impl SceneLight {
             }
         }
     }
+    /** Lists the lights of a room, which its objects are then drawn with. */
+    pub fn list_lights(lights: &[Option<Rc<SceneLight>>], camera: &Rc<dyn IRenderCamera>) {
+        let lights = lights.iter().flatten().filter_map(|light| {
+            let engine_light = light.light.borrow().clone()?;
+            Some((engine_light, light.group.get()))
+        });
+        ListedLights::give(lights, camera);
+    }
     pub fn light_instance(
         lights: &mut [Option<Rc<SceneLight>>],
         count: i32,
@@ -93,6 +102,10 @@ impl SceneLight {
         group: u8,
         camera: Option<&Rc<dyn IRenderCamera>>,
     ) {
+        if ListedLights::are_used() {
+            ListedLights::select(group, true);
+            return;
+        }
         let mut found: Vec<Option<Rc<dyn EngineLight>>> =
             vec![None; Self::MAX_FOUND_LIGHTS as usize];
         let mut strengths = [0.0f32; Self::MAX_FOUND_LIGHTS as usize];

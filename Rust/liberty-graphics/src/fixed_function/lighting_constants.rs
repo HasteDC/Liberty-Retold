@@ -28,4 +28,10 @@ impl LightingConstants {
     pub const NORMALIZE_NORMALS: u32 = 8;
 
     pub const COLOR_VERTEX: u32 = 16;
+
+    pub const LISTED: u32 = 32;
+
+    pub const EFFECTS: u32 = 64;
+
+    pub const GROUP_SHIFT: u32 = 8;
 }

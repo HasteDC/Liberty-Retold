@@ -17,9 +17,10 @@ use crate::pipeline_options::PipelineOptions;
 use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
 use crate::text_painter::TextPainter;
 use crate::{
-    AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, Material,
-    PipelineIndexBuffer, PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat,
-    PixelRectangle, RenderStates, ScreenArea, StageStates, TextureOperation,
+    AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, LightSelection,
+    ListedLight, Material, PipelineIndexBuffer, PipelineLight, PipelineTexture,
+    PipelineVertexBuffer, PixelFormat, PixelRectangle, RenderStates, ScreenArea, StageStates,
+    TextureOperation,
 };
 use glam::{Mat4, Vec4};
 
@@ -830,6 +831,24 @@ impl RenderPipeline {
 
     pub fn create_light(&mut self) -> PipelineLight {
         PipelineLight::new(Some(self.self_ref.clone()))
+    }
+
+    /** Whether draws take their light from the lights of the scene, given to `list_lights`. If not, the lights that
+    reach an object have to be enabled for it. */
+    pub fn takes_listed_lights(&self) -> bool {
+        self.buffers_created && self.state.lights_pixels(&self.device)
+    }
+
+    /** Sets the lights of the scene, as seen from its camera. */
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>) {
+        if self.takes_listed_lights() {
+            self.state.list_lights(lights);
+        }
+    }
+
+    /** Has the chosen lights of the scene shine on what is drawn next, besides the lights that are enabled. */
+    pub fn select_listed_lights(&mut self, selection: Option<LightSelection>) {
+        self.state.select_listed_lights(selection);
     }
 
     pub(crate) fn track_light(&mut self, light: &PipelineLight) -> bool {

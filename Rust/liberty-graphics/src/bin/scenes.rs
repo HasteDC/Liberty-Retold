@@ -12,9 +12,10 @@ mod tool {
     use liberty_graphics::textures::{TextureLibrary, TextureLibraryRef};
     use liberty_graphics::{
         AntiAliasing, BlendFactor, BuffersInfo, ColorDepth, CompareFunction, CullMode, DrawTrace,
-        FillMode, Light, Material, MaterialColorSource, PipelineTexture, PixelFormat,
-        PixelRectangle, RenderPipeline, RenderPipelineRef, TextureAddress, TextureArgument,
-        TextureCoordinateGeneration, TextureFilter, TextureOperation, TextureTransformFlags,
+        FillMode, Light, LightSelection, ListedLight, Material, MaterialColorSource,
+        PipelineTexture, PixelFormat, PixelRectangle, RenderPipeline, RenderPipelineRef,
+        TextureAddress, TextureArgument, TextureCoordinateGeneration, TextureFilter,
+        TextureOperation, TextureTransformFlags,
     };
     use liberty_platform::{DacomCrc, FogMode, LightType, PrimitiveType, VertexFormat};
 
@@ -50,6 +51,9 @@ mod tool {
         "lit_textured",
         "vertex_buffers",
         "cube_reflection",
+        "enabled_lights",
+        "listed_lights",
+        "many_listed_lights",
     ];
 
     struct Geometry {
@@ -912,6 +916,106 @@ mod tool {
                             TextureCoordinateGeneration::CameraSpaceReflectionVector.0;
                     }
                     self.draw("sphere", PrimitiveType::TriangleList);
+                }
+                // The same lights, enabled and listed, give the same picture in the world.
+                "enabled_lights" | "listed_lights" => {
+                    self.camera();
+                    self.world(0.0, 0.0, -6.0);
+                    self.lit();
+                    self.material();
+                    let lights = [
+                        Light {
+                            r#type: LightType::Directional,
+                            direction: Vec3::new(-0.6, -0.5, -0.6),
+                            diffuse: Vec4::new(0.2, 0.2, 0.25, 1.0),
+                            ..Self::base_light()
+                        },
+                        Light {
+                            r#type: LightType::Point,
+                            position: Vec3::new(1.5, 1.2, -3.0),
+                            range: 2.6,
+                            quadratic_attenuation: 0.05,
+                            constant_attenuation: 0.4,
+                            ..Self::base_light()
+                        },
+                        Light {
+                            r#type: LightType::Spot,
+                            position: Vec3::new(0.0, 2.5, -3.0),
+                            direction: Vec3::new(0.1, -1.0, -1.1),
+                            constant_attenuation: 1.0,
+                            theta: 0.35,
+                            phi: 0.8,
+                            falloff: 1.5,
+                            ..Self::base_light()
+                        },
+                    ];
+                    if scene == "listed_lights" {
+                        let mut pipeline = self.pipeline.borrow_mut();
+                        pipeline.list_lights(
+                            lights
+                                .map(|light| ListedLight {
+                                    light,
+                                    ..ListedLight::default()
+                                })
+                                .to_vec(),
+                        );
+                        pipeline.select_listed_lights(Some(LightSelection::default()));
+                    } else {
+                        lights.into_iter().for_each(|light| self.light(light));
+                    }
+                    self.draw("sphere", PrimitiveType::TriangleList);
+                }
+                "many_listed_lights" => {
+                    self.camera();
+                    self.lit();
+                    self.material();
+                    let part = |index: usize, step: f32| (index as f32 * step).fract();
+                    let falling: Rc<[f32]> = (0..=ListedLight::CURVE_STEPS)
+                        .map(|step| 1.0 - step as f32 / ListedLight::CURVE_STEPS as f32)
+                        .collect();
+                    let lights = (0..400)
+                        .map(|index| {
+                            let depth = 4.0 + 50.0 * part(index, 0.618_034);
+                            ListedLight {
+                                light: Light {
+                                    r#type: LightType::Point,
+                                    position: Vec3::new(
+                                        (part(index, 0.754_878) - 0.5) * depth * 1.3,
+                                        (part(index, 0.569_840) - 0.5) * depth * 1.3,
+                                        -depth,
+                                    ),
+                                    diffuse: Vec4::new(
+                                        part(index, 0.31),
+                                        part(index, 0.47),
+                                        part(index, 0.73),
+                                        1.0,
+                                    ),
+                                    range: 0.5 + 4.0 * part(index, 0.27),
+                                    constant_attenuation: 1.0,
+                                    ..Self::base_light()
+                                },
+                                group: (index % 2) as u8,
+                                from_effect: index % 5 == 0,
+                                curve: (index % 3 == 0).then(|| falling.clone()),
+                            }
+                        })
+                        .collect();
+                    self.pipeline.borrow_mut().list_lights(lights);
+                    for index in 0..160 {
+                        let depth = 5.0 + 45.0 * part(index, 0.618_034);
+                        self.world(
+                            (part(index, 0.819_173) - 0.5) * depth * 1.2,
+                            (part(index, 0.671_044) - 0.5) * depth * 1.2,
+                            -depth,
+                        );
+                        self.pipeline
+                            .borrow_mut()
+                            .select_listed_lights(Some(LightSelection {
+                                group: (index % 2) as u8,
+                                effects: index % 3 != 0,
+                            }));
+                        self.draw("sphere", PrimitiveType::TriangleList);
+                    }
                 }
                 _ => panic!("no scene {scene}"),
             }
