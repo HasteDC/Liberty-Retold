@@ -23,13 +23,13 @@ const SHADOW_OFFSET: f32 = 1.5;
 const FLAT_SHADOW_OFFSET: f32 = 3.5;
 // How large the sun looks: its radius as a share of its distance. A shadow is dark up to its outline and fades out beyond
 // it, the more gently, the farther away that is which throws it.
-const SUN_RADIUS: f32 = 0.07;
+const SUN_RADIUS: f32 = 0.035;
 // How many pixels of a map the outline fades out over at least, so that they are not seen, and at most.
-const LEAST_SOFTNESS: f32 = 4.0;
-const MOST_SOFTNESS: f32 = 16.0;
+const LEAST_SOFTNESS: f32 = 2.0;
+const MOST_SOFTNESS: f32 = 8.0;
 // How often a map is read to find what throws a shadow, and how often for its edge.
-const NEAR_LOOKS: i32 = 32;
-const EDGE_LOOKS: i32 = 40;
+const NEAR_LOOKS: i32 = 16;
+const EDGE_LOOKS: i32 = 32;
 // From this share of its radius on, a map passes into the next one, and from this share of the way on that shadows are
 // seen, they fade out.
 const SHADOW_FADE: f32 = 0.9;
