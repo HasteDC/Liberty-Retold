@@ -147,6 +147,10 @@ impl ShadowConstants {
         padding: 0,
         short: Vec4::ZERO,
     };
+
+    pub fn is_known(&self) -> bool {
+        self.count > 0
+    }
 }
 
 /** The space of the camera has its z axis the other way round. */

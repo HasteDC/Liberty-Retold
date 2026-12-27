@@ -5,6 +5,13 @@ impl ShaderCode {
         match file {
             "Bloom" => include_str!("bloom.wgsl"),
             "FixedFunction" => include_str!("fixed_function.wgsl"),
+            "FogLight" => concat!(
+                include_str!("screen.wgsl"),
+                include_str!("fixed_function.wgsl"),
+                include_str!("scene.wgsl"),
+                include_str!("scene_maps.wgsl"),
+                include_str!("fog_light.wgsl")
+            ),
             "Replay" => concat!(
                 include_str!("fixed_function.wgsl"),
                 include_str!("replay.wgsl")
@@ -40,6 +47,7 @@ mod tests {
         for name in [
             "Bloom",
             "FixedFunction",
+            "FogLight",
             "Particles",
             "Replay",
             "Scene",

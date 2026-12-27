@@ -830,7 +830,7 @@ impl FixedFunctionDevice {
         self.layout(key.vertex_format);
         let buffers = self.layouts[&key.vertex_format].buffers();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
-        let scene_constants = scene.map(|scene| scene.lights.shader_constants());
+        let scene_constants = scene.map(|_| SceneLights::shader_constants(&self.context));
         let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
             Some(scene) => (
                 &scene.module,

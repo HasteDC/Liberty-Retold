@@ -1,4 +1,5 @@
 mod bloom;
+mod fog_light;
 mod light_grid;
 mod light_selection;
 mod listed_light;
@@ -10,6 +11,8 @@ mod sun_view;
 mod surroundings;
 
 pub(crate) use bloom::*;
+pub use fog_light::SunlitFog;
+pub(crate) use fog_light::*;
 pub(crate) use light_grid::*;
 pub use light_selection::*;
 pub use listed_light::*;

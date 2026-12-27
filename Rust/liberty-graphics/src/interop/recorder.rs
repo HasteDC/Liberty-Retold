@@ -582,6 +582,52 @@ impl Recorder {
         self.recorded = true;
     }
 
+    /** Draws over a whole picture with what `bind` sets, or only over the part of the frame a viewport covers. `size` is
+    that of the picture. What is there already is kept in the second case alone. */
+    pub fn draw_picture(
+        &mut self,
+        target: &wgpu::TextureView,
+        size: [u32; 2],
+        part: Option<&Viewport>,
+        bind: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        self.end_pass();
+        let scale = self.scale;
+        let load = match part {
+            Some(_) => wgpu::LoadOp::Load,
+            None => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        };
+        let mut pass = self
+            .encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("screen"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        if let Some(part) = part {
+            let edge = |place: f32, most: u32| ((place * scale).max(0.0) as u32).min(most);
+            let (left, top) = (
+                edge(part.top_left_x, size[0]),
+                edge(part.top_left_y, size[1]),
+            );
+            let right = edge(part.top_left_x + part.width, size[0]);
+            let bottom = edge(part.top_left_y + part.height, size[1]);
+            pass.set_scissor_rect(left, top, right - left, bottom - top);
+        }
+        bind(&mut pass);
+        pass.draw(0..3, 0..1);
+        drop(pass);
+        self.recorded = true;
+    }
+
     pub fn resolve(&mut self, source: &wgpu::TextureView, target: &wgpu::TextureView) {
         self.end_pass();
         self.encoder()

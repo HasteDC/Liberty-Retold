@@ -1,10 +1,8 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
 use crate::interop::GpuContext;
-use crate::scene::Bloom;
+use crate::scene::{Bloom, FogLight};
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
-
-const HIGH_RANGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /** The image the world is drawn into, apart from the frame, which takes the interface after it. Its colours are
 the frame's own, but light brighter than white is kept until the image is brought into the frame. */
@@ -18,12 +16,16 @@ pub(crate) struct WorldImage {
     pub anti_aliasing: AntiAliasing,
     /** What the tone curve turns around. */
     pub bloom: Bloom,
+    /** The light of the sun in fog, if the device can show it. */
+    pub fog_light: Option<FogLight>,
     /** Draws the image into the frame, with `group` bound. */
     pub pipeline: wgpu::RenderPipeline,
     pub group: wgpu::BindGroup,
 }
 
 impl WorldImage {
+    pub const HIGH_RANGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
     /** The best format this device can draw the world in with the anti-aliasing and the lighting, if any. */
     pub fn format_for(
         context: &GpuContext,
@@ -31,7 +33,7 @@ impl WorldImage {
         lighting: Lighting,
     ) -> Option<wgpu::TextureFormat> {
         let formats: &[wgpu::TextureFormat] = if lighting == Lighting::Modern {
-            &[HIGH_RANGE_FORMAT, COLOR_FORMAT]
+            &[Self::HIGH_RANGE_FORMAT, COLOR_FORMAT]
         } else {
             &[COLOR_FORMAT]
         };
@@ -90,13 +92,18 @@ impl WorldImage {
         } else {
             (target("world", format, samples, read), None)
         };
-        let depth = target("world depth", DEPTH_FORMAT, samples, drawn);
+        let lights_fog = lighting == Lighting::Modern && FogLight::supported(context, format);
+        let depth_usage = if lights_fog { read } else { drawn };
+        let depth = target("world depth", DEPTH_FORMAT, samples, depth_usage);
+        let fog_light = lights_fog
+            .then(|| FogLight::new(context, &depth, format, [width, height], anti_aliasing))
+            .flatten();
         // What the frame is made of, and how many samples its pixels have.
         let (seen, seen_samples) = match &resolved {
             Some(resolved) => (resolved, AntiAliasing::Off),
             None => (&color, anti_aliasing),
         };
-        let tone_curve = format == HIGH_RANGE_FORMAT;
+        let tone_curve = format == Self::HIGH_RANGE_FORMAT;
         let bloom = Bloom::new(context, seen, seen_samples, [width, height], tone_curve);
         let (pipeline, group) = Self::frame_pass(context, seen, &bloom, tone_curve, seen_samples);
         Some(WorldImage {
@@ -107,6 +114,7 @@ impl WorldImage {
             size,
             anti_aliasing,
             bloom,
+            fog_light,
             pipeline,
             group,
         })

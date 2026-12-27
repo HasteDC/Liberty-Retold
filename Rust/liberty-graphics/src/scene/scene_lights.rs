@@ -101,6 +101,28 @@ impl SceneLights {
                 }),
             }
         });
+        Self {
+            context: context.clone(),
+            layout: Self::layout(context),
+            lights: Vec::new(),
+            scene: SceneConstants {
+                sky_from_view: [Vec4::ZERO; 3],
+                shadows: ShadowConstants::NONE,
+            },
+            camera: Affine3::IDENTITY,
+            last_sun: None,
+            sky_light: surroundings.light.clone(),
+            maps,
+            grid: LightGrid::default(),
+            constants: Vec::new(),
+            curves: Vec::new(),
+            built: None,
+            written: None,
+        }
+    }
+
+    /** How shaders see the bind group of the lights. */
+    pub fn layout(context: &GpuContext) -> wgpu::BindGroupLayout {
         let mut entries: Vec<wgpu::BindGroupLayoutEntry> = (0..BUFFERS)
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding: binding as u32,
@@ -113,7 +135,7 @@ impl SceneLights {
                 count: None,
             })
             .collect();
-        if maps.is_some() {
+        if Self::reads_maps(context) {
             let map = |binding, ty| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -147,27 +169,12 @@ impl SceneLights {
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
             ));
         }
-        Self {
-            context: context.clone(),
-            layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        context
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("scene lights"),
                 entries: &entries,
-            }),
-            lights: Vec::new(),
-            scene: SceneConstants {
-                sky_from_view: [Vec4::ZERO; 3],
-                shadows: ShadowConstants::NONE,
-            },
-            camera: Affine3::IDENTITY,
-            last_sun: None,
-            sky_light: surroundings.light.clone(),
-            maps,
-            grid: LightGrid::default(),
-            constants: Vec::new(),
-            curves: Vec::new(),
-            built: None,
-            written: None,
-        }
+            })
     }
 
     /** Whether the device can read the maps of the scene. The shaders of OpenGL cannot read the depth that shadow maps
@@ -177,7 +184,7 @@ impl SceneLights {
     }
 
     /** What the scene shader has to know of the list, the grid and the maps. */
-    pub fn shader_constants(&self) -> Vec<(&'static str, f64)> {
+    pub fn shader_constants(context: &GpuContext) -> Vec<(&'static str, f64)> {
         let mut constants = vec![
             ("GRID_COLUMNS", LightGrid::COLUMNS as f64),
             ("GRID_ROWS", LightGrid::ROWS as f64),
@@ -191,7 +198,7 @@ impl SceneLights {
             ("LIGHT_REACH", ListedLight::REACH as f64),
             ("EVERY_GROUP", ListedLight::EVERY_GROUP as f64),
         ];
-        if self.maps.is_some() {
+        if Self::reads_maps(context) {
             constants.push(("SKY_STEPS", Surroundings::STEPS as f64));
         }
         constants
@@ -255,6 +262,11 @@ impl SceneLights {
             curve[(share * ListedLight::CURVE_STEPS as f32) as usize]
         });
         listed.light.diffuse.xyz().element_sum() * reaching
+    }
+
+    /** Whether there is a sun whose shadows are known. */
+    pub fn has_shadows(&self) -> bool {
+        self.scene.shadows.is_known()
     }
 
     pub fn set_shadows(&mut self, shadows: ShadowConstants) {

@@ -554,6 +554,11 @@ impl GraphicsDevice {
         self.world_bound && self.lighting == Lighting::Modern
     }
 
+    /** The image that draws of the modern way go into. */
+    pub fn modern_world(&self) -> Option<&WorldImage> {
+        self.world.as_ref().filter(|_| self.in_modern_world())
+    }
+
     pub fn end_world(&mut self) -> bool {
         if !std::mem::take(&mut self.world_bound) {
             return false;

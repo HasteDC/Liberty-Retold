@@ -17,7 +17,7 @@ use crate::interop::{DrawCall, Viewport};
 use crate::particles::ParticleSystem;
 use crate::pipeline_options::PipelineOptions;
 use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
-use crate::scene::{PartShape, ShadowPart, ShadowReach, ShortShadows};
+use crate::scene::{PartShape, ShadowPart, ShadowReach, ShortShadows, SunlitFog};
 use crate::text_painter::TextPainter;
 use crate::{
     AntiAliasing, BuffersInfo, ColorDepth, CopyPlace, DeviceAbilities, DisplayMode, LightSelection,
@@ -1088,6 +1088,14 @@ impl RenderPipeline {
 
     pub fn end_shadows(&mut self) {
         self.state.end_shadows(&self.device);
+    }
+
+    /** Has the sun shine into fog that all of the world is drawn with already, if it has a sun and the pipeline can do so.
+    The projection has to be the one the world was drawn with. */
+    pub fn light_fog(&mut self, fog: &SunlitFog) {
+        if self.buffers_created {
+            self.state.light_fog(&self.device, fog);
+        }
     }
 
     /** Has light come evenly from all sides again. */

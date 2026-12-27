@@ -9,7 +9,7 @@ use crate::fixed_function::{
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawCall, Viewport};
-use crate::scene::{PartLayout, ShadowConstants, ShadowReach, ShortShadows, SunShadows};
+use crate::scene::{PartLayout, ShadowConstants, ShadowReach, ShortShadows, SunShadows, SunlitFog};
 use crate::state_tables::StateTables;
 use crate::{
     CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
@@ -412,6 +412,27 @@ impl FixedFunctionState {
             && !scene.shadows.end(&mut device.recorder().borrow_mut())
         {
             scene.lights.set_shadows(ShadowConstants::NONE);
+        }
+    }
+
+    pub fn light_fog(&mut self, device: &GraphicsDevice, fog: &SunlitFog) {
+        let (projection, view, viewport) = (self.projection, self.view, self.viewport);
+        let world = device.modern_world();
+        let Some((world, light)) = world.and_then(|world| Some((world, world.fog_light.as_ref()?)))
+        else {
+            return;
+        };
+        let Some(scene) = &mut self.functions().scene else {
+            return;
+        };
+        if !scene.lights.has_shadows() {
+            return;
+        }
+        scene.lights.prepare(device.recorder(), projection, view);
+        if let Some((_, group)) = scene.lights.group() {
+            let mut recorder = device.recorder().borrow_mut();
+            let world = (&world.color, world.size);
+            light.draw(&mut recorder, fog, projection, &viewport, group, world);
         }
     }
 

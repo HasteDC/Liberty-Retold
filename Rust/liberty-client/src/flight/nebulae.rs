@@ -38,6 +38,7 @@ use liberty_game::common::Universe;
 use liberty_game::common::UniverseZone;
 use liberty_graphics::BlendFactor;
 use liberty_graphics::CullMode;
+use liberty_graphics::SunlitFog;
 use liberty_platform::FloatConversion;
 use liberty_platform::LightType;
 use liberty_platform::Log;
@@ -1133,6 +1134,22 @@ impl NebulaeNebula {
         }
         OpenGl::depth_mask(true);
         OpenGl::disable(GlCapability::Fog);
+    }
+    /** Has the sun shine into the fog, by the share of its light that the file has burn through. */
+    pub fn light_fog(&self, camera: &Rc<dyn IRenderCamera>) {
+        let fog_amount = self.fog_amount.get();
+        if !self.loaded.get() || fog_amount <= 0.0 {
+            return;
+        }
+        OpenGl::set_camera(Some(camera));
+        let pipeline = RenderHost::pipeline();
+        pipeline.borrow_mut().light_fog(&SunlitFog {
+            color: self.fog_color.get(),
+            start: self.fog_start.get(),
+            end: self.fade_distance.get(),
+            amount: fog_amount,
+            sunlight: self.sun_burnthrough_intensity.get(),
+        });
     }
     pub fn get_immersion(&self, position: Vec3) -> f32 {
         let zone = self.required_zone();
