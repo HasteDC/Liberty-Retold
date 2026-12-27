@@ -18,6 +18,7 @@ use liberty_engine::scene::IInstanceHandler;
 use liberty_game::common::Equip;
 use liberty_game::common::GameObject;
 use liberty_game::common::OrientationMatrices;
+use liberty_rendering::alchemy::FxGlow;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::f32::consts::PI;
@@ -35,6 +36,7 @@ pub struct TractorEffect {
 
 impl TractorEffect {
     pub const MAX_ARM_INDEX: i32 = 10;
+    const THICKNESS: f32 = 1.0;
     pub fn new() -> Rc<Self> {
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
@@ -127,7 +129,7 @@ impl Effect for TractorEffect {
         let line_shape = Required::require(self.line_shape.borrow().as_ref());
         *beam.texture.borrow_mut() = line_shape.texture();
         beam.eye.set(camera.position());
-        beam.thickness.set(1.0);
+        beam.thickness.set(Self::THICKNESS);
 
         OpenGl::depth_mask(false);
         OpenGl::disable(GlCapability::CullFace);
@@ -205,5 +207,30 @@ impl Effect for TractorEffect {
         OpenGl::depth_mask(true);
         OpenGl::enable(GlCapability::CullFace);
         OpenGl::disable(GlCapability::Blend);
+    }
+    fn add_glows(&self, glows: &mut Vec<FxGlow>) {
+        let tractor = self.tractor().required_tractor();
+        if !tractor.is_functioning() {
+            return;
+        }
+        let source = tractor.get_source_position();
+        for arm in &*tractor.arms.borrow() {
+            let Some(loot) = arm.get_target() else {
+                continue;
+            };
+            // It ends at what it has caught.
+            let (tip, caught) = (arm.get_tip_position(), loot.get_position());
+            let end = if source.distance(tip) < source.distance(caught) {
+                tip
+            } else {
+                caught
+            };
+            glows.push(FxGlow::of_beam(
+                source,
+                end,
+                self.color.get(),
+                Self::THICKNESS * 0.5,
+            ));
+        }
     }
 }

@@ -10,7 +10,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 thread_local! {
-    static FALLOFFS: Vec<Rc<[f32]>> = (0..GlowLights::REACHES).map(|step| GlowLights::falloff(GlowLights::reach(step))).collect();
+    static DISC_FALLOFFS: Vec<Rc<[f32]>> = GlowLights::falloffs(|radii| 1.0 / (1.0 + radii * radii));
+    static LINE_FALLOFFS: Vec<Rc<[f32]>> = GlowLights::falloffs(|radii| 1.0 / (1.0 + radii));
     static ROOM_GLOWS: RefCell<Vec<FxGlow>> = RefCell::default();
 }
 
@@ -41,15 +42,18 @@ impl GlowLights {
         Self::NEAREST_REACH * (Self::FARTHEST_REACH / Self::NEAREST_REACH).powf(share)
     }
 
-    /** How a disc that glows lights a surface facing it at even steps over its reach, as the display shows it. */
-    fn falloff(reach: f32) -> Rc<[f32]> {
-        let light = |step| {
-            let radii = reach * step as f32 / ListedLight::CURVE_STEPS as f32;
-            1.0 / (1.0 + radii * radii)
+    /** How a glow lights a surface facing it at even steps over each reach, as the display shows it. `light` says how at so
+    many radii of the glow: one of a line loses less on the way than one of a disc. */
+    fn falloffs(light: impl Fn(f32) -> f32) -> Vec<Rc<[f32]>> {
+        let falloff = |reach: f32| {
+            let last = light(reach);
+            (0..=ListedLight::CURVE_STEPS)
+                .map(|step| light(reach * step as f32 / ListedLight::CURVE_STEPS as f32))
+                .map(|light| (light - last).max(0.0).powf(1.0 / 2.2))
+                .collect()
         };
-        let last = light(ListedLight::CURVE_STEPS);
-        (0..=ListedLight::CURVE_STEPS)
-            .map(|step| (light(step) - last).max(0.0).powf(1.0 / 2.2))
+        (0..Self::REACHES)
+            .map(|step| falloff(Self::reach(step)))
             .collect()
     }
 
@@ -62,7 +66,7 @@ impl GlowLights {
         let mut found: Vec<(f32, FxGlow)> = glows
             .filter(|glow| glow.energy.max_element() > Self::FAINTEST)
             .map(|glow| {
-                let near = (glow.position - eye).length_squared();
+                let near = (glow.nearest(eye) - eye).length_squared();
                 let square = glow.radius * glow.radius;
                 (glow.energy.max_element() * square / near.max(square), glow)
             })
@@ -85,9 +89,9 @@ impl GlowLights {
         let brightest = glow.energy.max_element();
         let fading_in = ((brightest - Self::FAINTEST) / Self::FAINTEST).clamp(0.0, 1.0);
         let energy = glow.energy * (Self::STRENGTH * fading_in);
-        let radii = (energy.max_element() / Self::LEFT_AT_END - 1.0)
-            .max(0.0)
-            .sqrt();
+        let is_line = glow.line != Vec3::ZERO;
+        let radii = (energy.max_element() / Self::LEFT_AT_END - 1.0).max(0.0);
+        let radii = if is_line { radii } else { radii.sqrt() };
         let step = (0..Self::REACHES - 1)
             .find(|step| Self::reach(*step) >= radii)
             .unwrap_or(Self::REACHES - 1);
@@ -108,12 +112,21 @@ impl GlowLights {
             light.theta = 2.0 * cone.full.acos();
             light.phi = 2.0 * cone.none.acos();
             light.falloff = 1.0;
+        } else {
+            let direction = to_scene.transform_vector3(glow.line);
+            EngineLightBase::set_pipeline_vector(&mut light.direction, direction);
         }
+        let falloffs = if is_line {
+            &LINE_FALLOFFS
+        } else {
+            &DISC_FALLOFFS
+        };
         ListedLight {
             light,
             group: ListedLight::EVERY_GROUP,
             from_effect: true,
-            curve: Some(FALLOFFS.with(|falloffs| falloffs[step].clone())),
+            curve: Some(falloffs.with(|falloffs| falloffs[step].clone())),
+            length: glow.line.length(),
         }
     }
 
@@ -146,6 +159,7 @@ impl GlowLights {
             energy: last.energy.lerp(new.energy, share),
             radius: last.radius + (new.radius - last.radius) * share,
             cone: new.cone,
+            line: new.line,
         };
         (mixed.energy.max_element() > Self::FAINTEST * 0.1).then_some(mixed)
     }

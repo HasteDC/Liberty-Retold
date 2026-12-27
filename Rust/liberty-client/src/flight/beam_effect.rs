@@ -28,6 +28,7 @@ use liberty_graphics::BlendFactor;
 use liberty_graphics::CullMode;
 use liberty_platform::Log;
 use liberty_rendering::PipelineExtensions;
+use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::interop::RenderHost;
 use liberty_rendering::materials::MaterialStates;
 use std::cell::Cell;
@@ -453,6 +454,18 @@ impl BeamEffect {
             self.pass_time.set(50.0 / speed);
         }
     }
+    /** How much of its length has left the gun, and how much is left of its brightness. */
+    fn progress(&self) -> (f32, f32) {
+        let mut traveled = 1.0f32;
+        if self.elapsed.get() < self.pass_time.get() {
+            traveled = self.elapsed.get() / self.pass_time.get();
+        }
+        let mut fade = 1.0f32;
+        if self.fade_time_left.get() > 0.0 {
+            fade = self.fade_time_left.get() / Self::FADE_TIME;
+        }
+        (traveled.max(0.0), fade)
+    }
     fn required_look(&self) -> Rc<BeamArchetype> {
         self.beam_look
             .borrow()
@@ -539,16 +552,9 @@ impl Effect for BeamEffect {
         }
 
         let world = self.get_world_transform();
-        let mut traveled = 1.0f32;
-        if self.elapsed.get() < self.pass_time.get() {
-            traveled = self.elapsed.get() / self.pass_time.get();
-        }
-        let mut fade = 1.0f32;
-        if self.fade_time_left.get() > 0.0 {
-            fade = self.fade_time_left.get() / Self::FADE_TIME;
-            if fade <= 0.0 {
-                return;
-            }
+        let (traveled, fade) = self.progress();
+        if fade <= 0.0 {
+            return;
         }
 
         if !self.hit.get() && traveled != 0.0 {
@@ -559,6 +565,32 @@ impl Effect for BeamEffect {
             return;
         }
         self.draw_spear(world, 0.0, fade);
+    }
+    fn add_glows(&self, glows: &mut Vec<FxGlow>) {
+        let look = self.beam_look.borrow().clone();
+        let Some(look) = look.filter(|_| ClientConfig::is_option_on(ConfigOption::Particles))
+        else {
+            return;
+        };
+        let (mut traveled, fade) = self.progress();
+        if self.hit.get() {
+            traveled = 0.0;
+        }
+        let core = match look.r#type.get() {
+            BeamType::Spear => 0.0,
+            BeamType::Bolt => look.core_length.get().max(0.0),
+        };
+        // Its ends narrow to a point, and so shine as much as if they were half as long.
+        let front = look.tip_length.get() * 0.5 * traveled;
+        let back = (core + look.tail_length.get() * 0.5) * traveled;
+        let world = self.get_world_transform();
+        let color = (look.core_color.get() + look.outer_color.get()) * 0.5;
+        glows.push(FxGlow::of_beam(
+            world.transform_point3(Vec3::Z * -front),
+            world.transform_point3(Vec3::Z * back),
+            color * look.trail_brightness.get() * fade,
+            look.core_width.get(),
+        ));
     }
     fn delete(&self) {
         Self::set_alive_count(Self::alive_count() - 1);

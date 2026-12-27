@@ -28,7 +28,7 @@ struct ListedLightConstants {
     from_effect: u32,
     /** The number of the light's curve, from 1. */
     curve: u32,
-    padding: u32,
+    length: f32,
 }
 
 /** What the scene shader has to know once for the whole scene. */
@@ -309,7 +309,7 @@ impl SceneLights {
                 group: listed.group as u32,
                 from_effect: listed.from_effect as u32,
                 curve: curve as u32,
-                padding: 0,
+                length: listed.length,
             });
         }
         self.grid.build(
@@ -321,9 +321,10 @@ impl SceneLights {
                 if everywhere {
                     LightReach::Everything
                 } else {
+                    let half = constants.length * 0.5;
                     LightReach::Sphere {
-                        center: light.position.xyz(),
-                        radius: light.direction.w * ListedLight::REACH,
+                        center: light.position.xyz() + light.direction.xyz() * half,
+                        radius: light.direction.w * ListedLight::REACH + half,
                     }
                 }
             }),

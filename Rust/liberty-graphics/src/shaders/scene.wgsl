@@ -54,7 +54,8 @@ struct ListedLight {
     group: u32,
     from_effect: u32,
     curve: u32,
-    padding: u32,
+    // How far it stretches from its position along its direction.
+    length: f32,
 };
 
 // Whose light the maps of scene_maps.wgsl are of, as ShadowConstants in sun_shadows.rs.
@@ -408,7 +409,10 @@ fn add_cell(sum: ptr<function, Light>, cell: u32, position: vec3<f32>, normal: v
         let index = grid_entries[entry];
         let lit = listed_lights[index].group;
         if ((lit == group || lit == EVERY_GROUP) && (effects || listed_lights[index].from_effect == 0u)) {
-            let light = listed_lights[index].light;
+            var light = listed_lights[index].light;
+            // It shines from all of that line, and most from the nearest place on it.
+            let along = clamp(dot(position - light.position.xyz, light.direction.xyz), 0.0, listed_lights[index].length);
+            light.position += vec4<f32>(light.direction.xyz * along, 0.0);
             let energy = Light(listed_energy_of(light.ambient), listed_energy_of(light.diffuse), listed_energy_of(light.specular), light.diffuse.rgb);
             add_light(sum, light, energy, listed_lights[index].curve, position, normal, eye, gloss, linear_light && index == scene.shadows.sun);
         }

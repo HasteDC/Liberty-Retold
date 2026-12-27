@@ -999,6 +999,7 @@ mod tool {
                                 group: (index % 2) as u8,
                                 from_effect: index % 5 == 0,
                                 curve: (index % 3 == 0).then(|| falling.clone()),
+                                length: 0.0,
                             }
                         })
                         .collect();

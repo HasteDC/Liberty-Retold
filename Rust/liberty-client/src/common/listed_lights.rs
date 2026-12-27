@@ -108,6 +108,7 @@ impl ListedLights {
             group,
             from_effect: base.effect_owned.get(),
             curve,
+            length: 0.0,
         })
     }
 

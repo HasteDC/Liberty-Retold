@@ -12,6 +12,8 @@ pub struct ListedLight {
     /** How much of the light is left at `CURVE_STEPS` even steps from its position to its range. A directional light
     with a curve, such as a sun, shines from its position. */
     pub curve: Option<Rc<[f32]>>,
+    /** How far it stretches from its position along its direction. It shines from all of that line. */
+    pub length: f32,
 }
 
 impl ListedLight {

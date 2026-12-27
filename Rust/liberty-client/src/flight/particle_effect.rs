@@ -477,6 +477,9 @@ impl Effect for ParticleEffectBase {
     fn draw(&self, camera: &Rc<dyn IRenderCamera>) {
         particle_effect_draw(self, camera)
     }
+    fn add_glows(&self, glows: &mut Vec<FxGlow>) {
+        glows.extend(particle_effect_glow(self));
+    }
     fn delete(&self) {
         particle_effect_delete(self)
     }

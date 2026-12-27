@@ -35,6 +35,8 @@ pub struct FxGlow {
     pub radius: f32,
     /** None if it shines all around. */
     pub cone: Option<GlowCone>,
+    /** The way from the position to the other end, if it is stretched to a line. */
+    pub line: Vec3,
 }
 
 impl FxGlow {
@@ -50,7 +52,22 @@ impl FxGlow {
             energy: color.clamp(Vec3::ZERO, Vec3::ONE).powf(DISPLAY_GAMMA),
             radius: radius * Self::LAMP_WIDTH,
             cone,
+            line: Vec3::ZERO,
         }
+    }
+
+    /** The glow of a beam between two places, given by its colour and half its width. It shines like a lamp. */
+    pub fn of_beam(start: Vec3, end: Vec3, color: Vec3, half_width: f32) -> Self {
+        Self {
+            line: end - start,
+            ..Self::of_lamp(start, color, half_width, None)
+        }
+    }
+
+    /** The place on it that is nearest to another. */
+    pub fn nearest(&self, place: Vec3) -> Vec3 {
+        let along = (place - self.position).dot(self.line) / self.line.length_squared();
+        self.position + self.line * if along > 0.0 { along.min(1.0) } else { 0.0 }
     }
 }
 
@@ -112,6 +129,7 @@ impl FxGlowSum {
             energy: energy / (1.0 + brightest / Self::MOST_ENERGY),
             radius: square.sqrt(),
             cone: None,
+            line: Vec3::ZERO,
         })
     }
 }
@@ -127,6 +145,16 @@ mod tests {
             color: Vec3::splat(color),
             peak: 1.0,
         }
+    }
+
+    #[test]
+    fn a_beam_is_nearest_somewhere_along_it() {
+        let beam = FxGlow::of_beam(Vec3::ZERO, Vec3::X * 10.0, Vec3::ONE, 1.0);
+        assert_eq!(beam.nearest(Vec3::new(4.0, 3.0, 0.0)), Vec3::X * 4.0);
+        assert_eq!(beam.nearest(Vec3::new(-4.0, 3.0, 0.0)), Vec3::ZERO);
+        assert_eq!(beam.nearest(Vec3::new(40.0, 3.0, 0.0)), Vec3::X * 10.0);
+        let point = FxGlow::of_lamp(Vec3::Y, Vec3::ONE, 1.0, None);
+        assert_eq!(point.nearest(Vec3::X), Vec3::Y);
     }
 
     #[test]
