@@ -31,6 +31,7 @@ use liberty_game::common::PetalDatabase;
 use liberty_game::common::PetalInterfaceDatabasePetalRecord;
 use liberty_game::common::RtcSlider;
 use liberty_game::common::archetype_as_attached_equipment;
+use liberty_graphics::Surface;
 use liberty_platform::Log;
 use liberty_platform::eq_ignore_case;
 use std::any::Any;
@@ -366,6 +367,15 @@ impl SupportObject for PropObject {
     }
     fn support_object_rc(&self) -> Rc<dyn SupportObject> {
         self.rc()
+    }
+    /** Only what also flies in space has no light painted on. */
+    fn surface(&self) -> Option<Surface> {
+        match self.category.get() {
+            PetalCategory::Room | PetalCategory::EquipmentCart | PetalCategory::Prop => {
+                Some(Surface::Plain)
+            }
+            _ => None,
+        }
     }
     fn update(&self, elapsed: f64) {
         let instance = self.instance.borrow().clone();

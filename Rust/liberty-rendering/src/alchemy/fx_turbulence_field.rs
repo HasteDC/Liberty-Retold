@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use super::{FxNode, FxNodeProperties, FxParticleMotion, FxRandom, FxTurbulenceFieldProperties};
 use glam::Vec3;
+use liberty_graphics::ParticleForce;
 
 pub(crate) struct FxTurbulenceField {
     share: Cell<f32>,
@@ -35,6 +36,14 @@ impl FxTurbulenceField {
         self.share.set(seconds * approach * 4.0);
         if self.share.get() > 1.0 {
             self.share.set(1.0);
+        }
+    }
+
+    /** What the field does, for the graphics card. */
+    pub fn force(&self) -> ParticleForce {
+        ParticleForce::Turbulence {
+            magnitude: self.magnitude.get(),
+            share: self.share.get(),
         }
     }
 

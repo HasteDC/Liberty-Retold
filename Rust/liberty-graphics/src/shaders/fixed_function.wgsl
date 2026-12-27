@@ -1,4 +1,4 @@
-const STAGES: u32 = 8u;
+const STAGES: u32 = 4u;
 const LIGHTS: u32 = 8u;
 
 const FVF_POSITION: u32 = 0xEu;
@@ -97,6 +97,14 @@ struct LightData {
     spot: vec4<f32>,
 };
 
+// How the surface reflects light, for the scene shader. All 0 if it does not.
+struct Finish {
+    roughness: f32,
+    metalness: f32,
+    highlights: f32,
+    reflections: f32,
+};
+
 struct Lighting {
     lights: array<LightData, 8>,
     material_diffuse: vec4<f32>,
@@ -108,6 +116,7 @@ struct Lighting {
     light_count: u32,
     lighting_flags: u32,
     material_sources: u32,
+    finish: Finish,
 };
 
 struct StageData {
@@ -127,7 +136,7 @@ struct StageData {
 };
 
 struct Stages {
-    stages: array<StageData, 8>,
+    stages: array<StageData, 4>,
     texture_factor: vec4<f32>,
     fog_color: vec4<f32>,
     fog_parameters: vec4<f32>,
@@ -140,11 +149,11 @@ struct Stages {
     alpha_reference: u32,
     specular_enable: u32,
     no_texture: vec4<f32>,
-    point_filters: array<vec4<u32>, 2>,
+    point_filters: vec4<u32>,
 };
 
 struct Draw {
-    texture_sizes: array<vec4<u32>, 2>,
+    texture_sizes: vec4<u32>,
     screen: vec4<f32>,
     depth_range: vec4<f32>,
     vertex_format: u32,
@@ -160,26 +169,14 @@ struct Draw {
 @group(1) @binding(1) var texture2d1: texture_2d<f32>;
 @group(1) @binding(2) var texture2d2: texture_2d<f32>;
 @group(1) @binding(3) var texture2d3: texture_2d<f32>;
-@group(1) @binding(4) var texture2d4: texture_2d<f32>;
-@group(1) @binding(5) var texture2d5: texture_2d<f32>;
-@group(1) @binding(6) var texture2d6: texture_2d<f32>;
-@group(1) @binding(7) var texture2d7: texture_2d<f32>;
-@group(1) @binding(8) var textureCube0: texture_cube<f32>;
-@group(1) @binding(9) var textureCube1: texture_cube<f32>;
-@group(1) @binding(10) var textureCube2: texture_cube<f32>;
-@group(1) @binding(11) var textureCube3: texture_cube<f32>;
-@group(1) @binding(12) var textureCube4: texture_cube<f32>;
-@group(1) @binding(13) var textureCube5: texture_cube<f32>;
-@group(1) @binding(14) var textureCube6: texture_cube<f32>;
-@group(1) @binding(15) var textureCube7: texture_cube<f32>;
-@group(1) @binding(16) var sampler0: sampler;
-@group(1) @binding(17) var sampler1: sampler;
-@group(1) @binding(18) var sampler2: sampler;
-@group(1) @binding(19) var sampler3: sampler;
-@group(1) @binding(20) var sampler4: sampler;
-@group(1) @binding(21) var sampler5: sampler;
-@group(1) @binding(22) var sampler6: sampler;
-@group(1) @binding(23) var sampler7: sampler;
+@group(1) @binding(4) var textureCube0: texture_cube<f32>;
+@group(1) @binding(5) var textureCube1: texture_cube<f32>;
+@group(1) @binding(6) var textureCube2: texture_cube<f32>;
+@group(1) @binding(7) var textureCube3: texture_cube<f32>;
+@group(1) @binding(8) var sampler0: sampler;
+@group(1) @binding(9) var sampler1: sampler;
+@group(1) @binding(10) var sampler2: sampler;
+@group(1) @binding(11) var sampler3: sampler;
 
 struct VertexInput {
     @location(0) position: vec4<f32>,
@@ -190,26 +187,24 @@ struct VertexInput {
     @location(5) texture1: vec4<f32>,
     @location(6) texture2: vec4<f32>,
     @location(7) texture3: vec4<f32>,
-    @location(8) texture4: vec4<f32>,
-    @location(9) texture5: vec4<f32>,
-    @location(10) texture6: vec4<f32>,
-    @location(11) texture7: vec4<f32>,
+    // Where this copy goes, and how much of it shows.
+    @location(8) place: vec4<f32>,
+    @location(9) turn: vec4<f32>,
 };
 
 struct PixelInput {
-    @builtin(position) position: vec4<f32>,
+    @builtin(position) @invariant position: vec4<f32>,
     @location(0) diffuse: vec4<f32>,
     @location(1) specular: vec4<f32>,
     @location(2) texture0: vec4<f32>,
     @location(3) texture1: vec4<f32>,
     @location(4) texture2: vec4<f32>,
     @location(5) texture3: vec4<f32>,
-    @location(6) texture4: vec4<f32>,
-    @location(7) texture5: vec4<f32>,
-    @location(8) texture6: vec4<f32>,
-    @location(9) texture7: vec4<f32>,
-    @location(10) fog: vec2<f32>,
+    @location(6) fog: vec2<f32>,
 };
+
+// The brightest colour a texture stage can give. Lights of a scene shine brighter than white.
+var<private> brightest: f32 = 1.0;
 
 fn saturate1(value: f32) -> f32 {
     return clamp(value, 0.0, 1.0);
@@ -223,6 +218,10 @@ fn saturate4(value: vec4<f32>) -> vec4<f32> {
     return clamp(value, vec4<f32>(0.0), vec4<f32>(1.0));
 }
 
+fn limited(color: vec4<f32>) -> vec4<f32> {
+    return clamp(color, vec4<f32>(0.0), vec4<f32>(vec3<f32>(brightest), 1.0));
+}
+
 fn lerp3(low: vec3<f32>, high: vec3<f32>, amount: f32) -> vec3<f32> {
     return low + amount * (high - low);
 }
@@ -232,7 +231,7 @@ fn lerp4(low: vec4<f32>, high: vec4<f32>, amount: vec4<f32>) -> vec4<f32> {
 }
 
 fn texture_size(coordinate_set: u32) -> u32 {
-    return draw.texture_sizes[coordinate_set >> 2u][coordinate_set & 3u];
+    return draw.texture_sizes[coordinate_set];
 }
 
 fn extend(value: vec4<f32>, size: u32) -> vec4<f32> {
@@ -279,22 +278,33 @@ fn set_texture(output: ptr<function, PixelInput>, stage: u32, value: vec4<f32>) 
         case 0u: { (*output).texture0 = value; }
         case 1u: { (*output).texture1 = value; }
         case 2u: { (*output).texture2 = value; }
-        case 3u: { (*output).texture3 = value; }
-        case 4u: { (*output).texture4 = value; }
-        case 5u: { (*output).texture5 = value; }
-        case 6u: { (*output).texture6 = value; }
-        default: { (*output).texture7 = value; }
+        default: { (*output).texture3 = value; }
     }
 }
 
 @vertex
 fn vertex_main(input: VertexInput) -> PixelInput {
+    return transformed_vertex(input, true);
+}
+
+// Turns by a quaternion.
+fn turned(turn: vec4<f32>, direction: vec3<f32>) -> vec3<f32> {
+    let across = cross(turn.xyz, direction) * 2.0;
+    return direction + turn.w * across + cross(turn.xyz, across);
+}
+
+fn placed(input: VertexInput) -> vec3<f32> {
+    return turned(input.turn, input.position.xyz) + input.place.xyz;
+}
+
+// Keeps the colours of the vertex when it is not to be lit here.
+fn transformed_vertex(input: VertexInput, light_vertex: bool) -> PixelInput {
     var output: PixelInput;
     output.position = vec4<f32>(0.0);
     output.diffuse = vec4<f32>(0.0);
     output.specular = vec4<f32>(0.0);
     output.fog = vec2<f32>(0.0);
-    var textures = array<vec4<f32>, 8>(input.texture0, input.texture1, input.texture2, input.texture3, input.texture4, input.texture5, input.texture6, input.texture7);
+    var textures = array<vec4<f32>, 4>(input.texture0, input.texture1, input.texture2, input.texture3);
     let fvf = draw.vertex_format;
     var diffuse = select(vec4<f32>(1.0, 1.0, 1.0, 1.0), input.diffuse.bgra, (fvf & FVF_DIFFUSE) != 0u);
     var specular = select(vec4<f32>(0.0, 0.0, 0.0, 0.0), input.specular.bgra, (fvf & FVF_SPECULAR) != 0u);
@@ -318,9 +328,9 @@ fn vertex_main(input: VertexInput) -> PixelInput {
         return output;
     }
 
-    position = (transforms.world.world_view * vec4<f32>(input.position.xyz, 1.0)).xyz;
+    position = (transforms.world.world_view * vec4<f32>(placed(input), 1.0)).xyz;
     let normal_matrix = mat3x3<f32>(transforms.world.normal[0].xyz, transforms.world.normal[1].xyz, transforms.world.normal[2].xyz);
-    normal = normal_matrix * input.normal;
+    normal = normal_matrix * turned(input.turn, input.normal);
     if ((lighting.lighting_flags & LIGHTING_NORMALIZE_NORMALS) != 0u && dot(normal, normal) > 0.0) {
         normal = normalize(normal);
     }
@@ -328,7 +338,7 @@ fn vertex_main(input: VertexInput) -> PixelInput {
     let clip = transforms.projection * vec4<f32>(position, 1.0);
     output.position = clip;
 
-    if ((lighting.lighting_flags & LIGHTING_ENABLE) != 0u) {
+    if (light_vertex && (lighting.lighting_flags & LIGHTING_ENABLE) != 0u) {
         let source_diffuse = material_color(lighting.material_sources & 3u, lighting.material_diffuse, diffuse, specular, fvf);
         let source_ambient = material_color((lighting.material_sources >> 2u) & 3u, lighting.material_ambient, diffuse, specular, fvf);
         let source_specular = material_color((lighting.material_sources >> 4u) & 3u, lighting.material_specular, diffuse, specular, fvf);
@@ -383,6 +393,9 @@ fn vertex_main(input: VertexInput) -> PixelInput {
             saturate1(source_diffuse.a));
         specular = vec4<f32>(saturate3(source_specular.rgb * specular_sum), saturate1(source_specular.a));
     }
+    if (light_vertex) {
+        diffuse.a *= input.place.w;
+    }
     output.diffuse = diffuse;
     output.specular = specular;
 
@@ -428,7 +441,7 @@ fn argument(value_argument: u32, current: vec4<f32>, diffuse: vec4<f32>, specula
         default: { value = vec4<f32>(1.0, 1.0, 1.0, 1.0); }
     }
     if ((value_argument & ARGUMENT_COMPLEMENT) != 0u) {
-        value = 1.0 - value;
+        value = max(1.0 - value, vec4<f32>(0.0));
     }
     if ((value_argument & ARGUMENT_ALPHAREPLICATE) != 0u) {
         value = value.aaaa;
@@ -486,40 +499,61 @@ fn stage_coordinates(data: StageData, value: vec4<f32>) -> vec4<f32> {
     return coordinates;
 }
 
+// Only the texture that the stage has is read, and only the way its filter wants it.
 fn stage_texel(stage: u32, data: StageData, value: vec4<f32>, plane: texture_2d<f32>, cube: texture_cube<f32>, stage_sampler: sampler) -> vec4<f32> {
-    let coordinates = stage_coordinates(data, value);
-    let filters = pixel.point_filters[stage >> 2u][stage & 3u];
+    if (data.texture_kind == TEXTURE_CUBE) {
+        return textureSample(cube, stage_sampler, stage_coordinates(data, value).xyz);
+    }
+    if (data.texture_kind != TEXTURE_2D) {
+        return pixel.no_texture;
+    }
+    let coordinates = stage_coordinates(data, value).xy;
+    let filters = pixel.point_filters[stage];
+    if (filters == 0u) {
+        return textureSample(plane, stage_sampler, coordinates);
+    }
     let size = vec2<f32>(textureDimensions(plane));
-    let along_x = dpdx(coordinates.xy);
-    let along_y = dpdy(coordinates.xy);
+    let along_x = dpdx(coordinates);
+    let along_y = dpdy(coordinates);
+    let filtered = textureSampleGrad(plane, stage_sampler, coordinates, along_x, along_y);
     let minified = max(length(along_x * size), length(along_y * size)) > 1.0;
     let point = select((filters & POINT_MAGNIFICATION) != 0u, (filters & POINT_MINIFICATION) != 0u, minified);
-    let texel = floor(round(coordinates.xy * size * TEXEL_FRACTIONS) / TEXEL_FRACTIONS);
+    let texel = floor(round(coordinates * size * TEXEL_FRACTIONS) / TEXEL_FRACTIONS);
     let snapped = textureSampleGrad(plane, stage_sampler, (texel + 0.5) / size, along_x, along_y);
-    let filtered = textureSample(plane, stage_sampler, coordinates.xy);
-    let planar = select(filtered, snapped, point);
-    let cubic = textureSample(cube, stage_sampler, coordinates.xyz);
-    if (data.texture_kind == TEXTURE_2D) {
-        return planar;
-    }
-    if (data.texture_kind == TEXTURE_CUBE) {
-        return cubic;
-    }
-    return pixel.no_texture;
+    return select(filtered, snapped, point);
 }
+
+// What the textures of all stages show at this pixel.
+var<private> texels: array<vec4<f32>, 4>;
 
 @fragment
 fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
-    var texels = array<vec4<f32>, 8>(
-        stage_texel(0u, pixel.stages[0], input.texture0, texture2d0, textureCube0, sampler0),
-        stage_texel(1u, pixel.stages[1], input.texture1, texture2d1, textureCube1, sampler1),
-        stage_texel(2u, pixel.stages[2], input.texture2, texture2d2, textureCube2, sampler2),
-        stage_texel(3u, pixel.stages[3], input.texture3, texture2d3, textureCube3, sampler3),
-        stage_texel(4u, pixel.stages[4], input.texture4, texture2d4, textureCube4, sampler4),
-        stage_texel(5u, pixel.stages[5], input.texture5, texture2d5, textureCube5, sampler5),
-        stage_texel(6u, pixel.stages[6], input.texture6, texture2d6, textureCube6, sampler6),
-        stage_texel(7u, pixel.stages[7], input.texture7, texture2d7, textureCube7, sampler7));
+    sample_textures(input);
+    return finished_pixel(textured_pixel(input), input);
+}
 
+// The stages behind the first one that is disabled have no effect.
+fn sample_textures(input: PixelInput) {
+    if (pixel.stages[0].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[0] = stage_texel(0u, pixel.stages[0], input.texture0, texture2d0, textureCube0, sampler0);
+    if (pixel.stages[1].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[1] = stage_texel(1u, pixel.stages[1], input.texture1, texture2d1, textureCube1, sampler1);
+    if (pixel.stages[2].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[2] = stage_texel(2u, pixel.stages[2], input.texture2, texture2d2, textureCube2, sampler2);
+    if (pixel.stages[3].color_operation == TOP_DISABLE) {
+        return;
+    }
+    texels[3] = stage_texel(3u, pixel.stages[3], input.texture3, texture2d3, textureCube3, sampler3);
+}
+
+// The colour the texture stages make of the light and the textures.
+fn textured_pixel(input: PixelInput) -> vec4<f32> {
     let diffuse = input.diffuse;
     let specular = input.specular;
     var current = diffuse;
@@ -548,7 +582,7 @@ fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
                 argument(data.alpha_argument2, current, diffuse, specular, texel, temp),
                 current, diffuse, texel).a;
         }
-        let result = saturate4(vec4<f32>(color_result.rgb, alpha_result));
+        let result = limited(vec4<f32>(color_result.rgb, alpha_result));
         if (data.result_argument == ARGUMENT_TEMP) {
             temp = result;
         } else {
@@ -556,9 +590,13 @@ fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
         }
     }
 
-    var color = current;
+    return current;
+}
+
+fn finished_pixel(textured: vec4<f32>, input: PixelInput) -> vec4<f32> {
+    var color = textured;
     if (pixel.specular_enable != 0u) {
-        color = vec4<f32>(saturate3(color.rgb + specular.rgb), color.a);
+        color = limited(vec4<f32>(color.rgb + input.specular.rgb, color.a));
     }
     if (pixel.alpha_test != 0u && !alpha_passes(pixel.alpha_function, u32(round(color.a * 255.0)), pixel.alpha_reference & 0xFFu)) {
         discard;

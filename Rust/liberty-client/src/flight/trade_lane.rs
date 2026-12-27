@@ -44,6 +44,7 @@ use liberty_game::common::StringId;
 use liberty_game::common::TradeLaneEquip;
 use liberty_game::common::Watcher;
 use liberty_platform::Log;
+use liberty_rendering::alchemy::FxGlow;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -841,6 +842,9 @@ impl Effect for TradeLaneParticleTunnel {
     }
     fn draw(&self, camera: &Rc<dyn IRenderCamera>) {
         crate::flight::particle_effect_draw(self, camera)
+    }
+    fn add_glows(&self, glows: &mut Vec<FxGlow>) {
+        glows.extend(crate::flight::particle_effect_glow(self));
     }
     fn delete(&self) {
         crate::flight::particle_effect_delete(self)

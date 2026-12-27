@@ -3,7 +3,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use liberty_platform::Log;
+
+use crate::graphics_device::COLOR_FORMAT;
 use crate::interop::Viewport;
+use crate::particles::ParticleSystem;
 
 thread_local! {
     static NEXT_RESOURCE_ID: Cell<u64> = const { Cell::new(1) };
@@ -31,6 +35,44 @@ pub(crate) struct GpuContext {
 impl GpuContext {
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    pub fn is_opengl(&self) -> bool {
+        self.adapter.get_info().backend == wgpu::Backend::Gl
+    }
+
+    /** Whether the device can run compute shaders. */
+    pub fn computes(&self) -> bool {
+        let flags = self.adapter.get_downlevel_capabilities().flags;
+        flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+    }
+
+    /** Makes something the game can do without. None if the device fails to, as when the compiler of its driver gives
+    up on a shader. */
+    pub fn attempt<T>(&self, what: &str, make: impl FnOnce() -> T) -> Option<T> {
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let made = make();
+        let (internal, validation) = (internal.pop(), validation.pop());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(error) = pollster::block_on(async { internal.await.or(validation.await) }) {
+            Log::warning(&format!(
+                "Liberty.Graphics: this device cannot make {what}: {error}"
+            ));
+            return None;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (internal, validation, what);
+        Some(made)
+    }
+
+    pub fn format_flags(&self, format: wgpu::TextureFormat) -> wgpu::TextureFormatFeatureFlags {
+        let features = self.device.features();
+        if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
+            self.adapter.get_texture_format_features(format).flags
+        } else {
+            format.guaranteed_format_features(features).flags
+        }
     }
 }
 
@@ -131,15 +173,17 @@ pub(crate) struct DrawBindings<'a> {
     pub constants: (u64, &'a wgpu::BindGroup),
     pub constant_offsets: [u32; 4],
     pub textures: (u64, &'a wgpu::BindGroup),
+    pub lights: Option<(u64, &'a wgpu::BindGroup)>,
     pub vertices: (u64, &'a wgpu::Buffer, u64),
-    pub defaults: &'a wgpu::Buffer,
+    /** The values that vertices do not have themselves, and the place of a single copy. */
+    pub defaults: (u64, &'a wgpu::Buffer, u64),
     pub indices: Option<(u64, &'a wgpu::Buffer, u64)>,
     pub viewport: Viewport,
     pub stencil_reference: u32,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum DrawCall {
+pub(crate) enum DrawCall<'a> {
     Vertices {
         count: u32,
     },
@@ -148,6 +192,16 @@ pub(crate) enum DrawCall {
         first: u32,
         base_vertex: i32,
     },
+    /** Several draws from the first index on, each with its number of indices and its first vertex. */
+    IndexedParts(&'a [(u32, i32)]),
+    /** The same draw for many copies, whose values are in this buffer instead of the defaults. */
+    Copies {
+        count: u32,
+        first: u32,
+        base_vertex: i32,
+        values: (u64, &'a wgpu::Buffer, u64),
+        copies: u32,
+    },
 }
 
 #[derive(Default)]
@@ -155,8 +209,9 @@ struct PassBindings {
     pipeline: Option<u64>,
     constants: Option<(u64, [u32; 4])>,
     textures: Option<u64>,
+    lights: Option<u64>,
     vertices: Option<(u64, u64)>,
-    defaults: bool,
+    defaults: Option<(u64, u64)>,
     indices: Option<(u64, u64)>,
     viewport: Option<[u32; 6]>,
     stencil: Option<u32>,
@@ -166,8 +221,10 @@ struct PassBindings {
 pub(crate) struct Recorder {
     pub context: Rc<GpuContext>,
     encoder: Option<wgpu::CommandEncoder>,
+    ahead: Option<wgpu::CommandEncoder>,
     pass: Option<wgpu::RenderPass<'static>>,
     color: Option<wgpu::TextureView>,
+    color_format: wgpu::TextureFormat,
     depth: Option<wgpu::TextureView>,
     samples: u32,
     scale: f32,
@@ -178,6 +235,8 @@ pub(crate) struct Recorder {
     pub vertex_ring: UploadRing,
     pub index_ring: UploadRing,
     pub constant_rings: [UploadRing; 4],
+    pub storage_ring: UploadRing,
+    pub particles: Option<ParticleSystem>,
 }
 
 impl Recorder {
@@ -186,6 +245,7 @@ impl Recorder {
         vertex_ring_size: u64,
         index_ring_size: u64,
         constant_ring_size: u64,
+        storage_ring_size: u64,
     ) -> Self {
         let constants = || {
             UploadRing::new(
@@ -197,8 +257,10 @@ impl Recorder {
         Self {
             context,
             encoder: None,
+            ahead: None,
             pass: None,
             color: None,
+            color_format: COLOR_FORMAT,
             depth: None,
             samples: 1,
             scale: 1.0,
@@ -213,11 +275,21 @@ impl Recorder {
             ),
             index_ring: UploadRing::new(index_ring_size, wgpu::BufferUsages::INDEX, "upload ring"),
             constant_rings: [constants(), constants(), constants(), constants()],
+            storage_ring: UploadRing::new(
+                storage_ring_size,
+                wgpu::BufferUsages::STORAGE,
+                "storage ring",
+            ),
+            particles: None,
         }
     }
 
     pub fn submission(&self) -> u64 {
         self.submission
+    }
+
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
     }
 
     pub fn samples(&self) -> u32 {
@@ -235,6 +307,7 @@ impl Recorder {
     pub fn set_targets(
         &mut self,
         color: Option<wgpu::TextureView>,
+        color_format: wgpu::TextureFormat,
         depth: Option<wgpu::TextureView>,
         samples: u32,
         scale: u32,
@@ -242,6 +315,7 @@ impl Recorder {
     ) {
         self.end_pass();
         self.color = color;
+        self.color_format = color_format;
         self.depth = depth;
         self.samples = samples;
         self.scale = scale as f32;
@@ -257,6 +331,17 @@ impl Recorder {
         self.encoder.get_or_insert_with(|| {
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Liberty.Graphics"),
+            })
+        })
+    }
+
+    /** Records work to be done before anything that is drawn between the last submission and the next. */
+    pub fn ahead(&mut self) -> &mut wgpu::CommandEncoder {
+        self.recorded = true;
+        let device = &self.context.device;
+        self.ahead.get_or_insert_with(|| {
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Liberty.Graphics, ahead"),
             })
         })
     }
@@ -337,7 +422,7 @@ impl Recorder {
         pass.set_viewport(x, y, width, height, min_depth, max_depth);
     }
 
-    pub fn draw(&mut self, bindings: &DrawBindings<'_>, call: DrawCall) {
+    pub fn draw(&mut self, bindings: &DrawBindings<'_>, call: DrawCall<'_>) {
         let limit = self.context.device.limits().max_texture_dimension_2d as f32;
         if self.pass().is_none() {
             return;
@@ -358,13 +443,23 @@ impl Recorder {
             pass.set_bind_group(1, bindings.textures.1, &[]);
             bound.textures = Some(bindings.textures.0);
         }
+        if let Some((id, group)) = bindings.lights
+            && bound.lights != Some(id)
+        {
+            pass.set_bind_group(2, group, &[]);
+            bound.lights = Some(id);
+        }
         if bound.vertices != Some((bindings.vertices.0, bindings.vertices.2)) {
             pass.set_vertex_buffer(0, bindings.vertices.1.slice(bindings.vertices.2..));
             bound.vertices = Some((bindings.vertices.0, bindings.vertices.2));
         }
-        if !bound.defaults {
-            pass.set_vertex_buffer(1, bindings.defaults.slice(..));
-            bound.defaults = true;
+        let (id, buffer, offset) = match call {
+            DrawCall::Copies { values, .. } => values,
+            _ => bindings.defaults,
+        };
+        if bound.defaults != Some((id, offset)) {
+            pass.set_vertex_buffer(1, buffer.slice(offset..));
+            bound.defaults = Some((id, offset));
         }
         if let Some((id, buffer, offset)) = bindings.indices
             && bound.indices != Some((id, offset))
@@ -388,6 +483,18 @@ impl Recorder {
                 first,
                 base_vertex,
             } => pass.draw_indexed(first..first + count, base_vertex, 0..1),
+            DrawCall::IndexedParts(parts) => {
+                for &(count, base_vertex) in parts {
+                    pass.draw_indexed(0..count, base_vertex, 0..1);
+                }
+            }
+            DrawCall::Copies {
+                count,
+                first,
+                base_vertex,
+                copies,
+                ..
+            } => pass.draw_indexed(first..first + count, base_vertex, 0..copies),
         }
         self.bound = bound;
     }
@@ -420,6 +527,20 @@ impl Recorder {
         };
         draw(pass);
         self.bound = PassBindings::default();
+    }
+
+    /** Records work for compute shaders, to be done after all that was drawn so far. */
+    pub fn compute(&mut self, label: &'static str, work: impl FnOnce(&mut wgpu::ComputePass<'_>)) {
+        self.end_pass();
+        let mut pass = self
+            .encoder()
+            .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some(label),
+                timestamp_writes: None,
+            });
+        work(&mut pass);
+        drop(pass);
+        self.recorded = true;
     }
 
     pub fn present(
@@ -461,6 +582,52 @@ impl Recorder {
         self.recorded = true;
     }
 
+    /** Draws over a whole picture with what `bind` sets, or only over the part of the frame a viewport covers. `size` is
+    that of the picture. What is there already is kept in the second case alone. */
+    pub fn draw_picture(
+        &mut self,
+        target: &wgpu::TextureView,
+        size: [u32; 2],
+        part: Option<&Viewport>,
+        bind: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        self.end_pass();
+        let scale = self.scale;
+        let load = match part {
+            Some(_) => wgpu::LoadOp::Load,
+            None => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        };
+        let mut pass = self
+            .encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("screen"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        if let Some(part) = part {
+            let edge = |place: f32, most: u32| ((place * scale).max(0.0) as u32).min(most);
+            let (left, top) = (
+                edge(part.top_left_x, size[0]),
+                edge(part.top_left_y, size[1]),
+            );
+            let right = edge(part.top_left_x + part.width, size[0]);
+            let bottom = edge(part.top_left_y + part.height, size[1]);
+            pass.set_scissor_rect(left, top, right - left, bottom - top);
+        }
+        bind(&mut pass);
+        pass.draw(0..3, 0..1);
+        drop(pass);
+        self.recorded = true;
+    }
+
     pub fn resolve(&mut self, source: &wgpu::TextureView, target: &wgpu::TextureView) {
         self.end_pass();
         self.encoder()
@@ -488,8 +655,15 @@ impl Recorder {
         for ring in self.constant_rings.iter_mut() {
             ring.submit(&queue);
         }
-        if let Some(encoder) = self.encoder.take() {
-            queue.submit([encoder.finish()]);
+        self.storage_ring.submit(&queue);
+        let particles = self.particles.as_mut().and_then(ParticleSystem::encode);
+        let ahead = self.ahead.take().map(wgpu::CommandEncoder::finish);
+        let drawn = self.encoder.take().map(wgpu::CommandEncoder::finish);
+        if particles.is_some() || ahead.is_some() || drawn.is_some() {
+            queue.submit(particles.into_iter().chain(ahead).chain(drawn));
+        }
+        if let Some(particles) = &mut self.particles {
+            particles.submitted();
         }
         self.submission += 1;
         self.recorded = false;

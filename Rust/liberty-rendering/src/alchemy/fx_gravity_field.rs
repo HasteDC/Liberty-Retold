@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use super::{FxGravityFieldProperties, FxNode, FxNodeProperties, FxParticleMotion};
 use glam::Vec3;
+use liberty_graphics::ParticleForce;
 
 pub(crate) struct FxGravityField {
     impulse: Cell<f32>,
@@ -36,6 +37,13 @@ impl FxGravityField {
             node.get_relative_transform(appearance)
                 .transform_vector3(Vec3::new(0.0, -self.impulse.get(), 0.0)),
         );
+    }
+
+    /** What the field does, for the graphics card. */
+    pub fn force(&self) -> ParticleForce {
+        ParticleForce::Push {
+            velocity: self.local_gravity.get(),
+        }
     }
 
     pub fn affect(&self, particle: &mut FxParticleMotion) {

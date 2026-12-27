@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use epaint::{ClippedPrimitive, ImageData, ImageDelta, Mesh, Primitive, TextureId, Vertex};
 
-use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT};
+use crate::graphics_device::DEPTH_FORMAT;
 use crate::interop::{GpuContext, Recorder, Viewport};
 
 struct Atlas {
@@ -20,8 +20,8 @@ struct PooledRenderer {
 
 pub(crate) struct TextPainter {
     atlas: Option<Atlas>,
-    pools: HashMap<u32, Vec<PooledRenderer>>,
-    used: HashMap<u32, usize>,
+    pools: HashMap<(wgpu::TextureFormat, u32), Vec<PooledRenderer>>,
+    used: HashMap<(wgpu::TextureFormat, u32), usize>,
     submission: u64,
 }
 
@@ -132,13 +132,13 @@ impl TextPainter {
             self.used.clear();
         }
         let device = &context.device;
-        let samples = recorder.samples();
-        let used = self.used.entry(samples).or_default();
-        let pool = self.pools.entry(samples).or_default();
+        let (format, samples) = (recorder.color_format(), recorder.samples());
+        let used = self.used.entry((format, samples)).or_default();
+        let pool = self.pools.entry((format, samples)).or_default();
         if pool.len() == *used {
             let mut renderer = Renderer::new(
                 device,
-                COLOR_FORMAT,
+                format,
                 RendererOptions {
                     msaa_samples: samples,
                     depth_stencil_format: Some(DEPTH_FORMAT),

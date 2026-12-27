@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use super::{FxCollideFieldProperties, FxNode, FxNodeProperties, FxParticleMotion};
 use glam::Vec3;
+use liberty_graphics::ParticleForce;
 
 pub(crate) struct FxCollideField {
     reflectivity: Cell<f32>,
@@ -44,6 +45,16 @@ impl FxCollideField {
         self.point
             .set(to_appearance.transform_point3(Vec3::new(1.0, 0.0, 1.0)));
         self.offset.set(normal * 5.0);
+    }
+
+    /** What the field does, for the graphics card. */
+    pub fn force(&self) -> ParticleForce {
+        ParticleForce::Bounce {
+            point: self.point.get(),
+            normal: self.normal.get(),
+            reflectivity: self.reflectivity.get(),
+            seconds: self.last_seconds.get(),
+        }
     }
 
     pub fn affect(&self, particle: &mut FxParticleMotion) {

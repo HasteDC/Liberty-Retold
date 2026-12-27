@@ -2,6 +2,8 @@ use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::common::EngineLight;
 use crate::common::EngineLightBase;
+use crate::common::GlowLights;
+use crate::common::ListedLights;
 use crate::common::Rgb;
 use crate::common::Rgba;
 use glam::Vec3;
@@ -9,6 +11,8 @@ use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::scene::EngineInstance;
 use liberty_game::common::Csys;
 use liberty_game::common::OrientationMatrices;
+use liberty_graphics::LightSelection;
+use liberty_graphics::Surface;
 use liberty_platform::LightType;
 use liberty_thorn::D3DLight;
 use std::cell::Cell;
@@ -86,13 +90,31 @@ impl SceneLight {
             }
         }
     }
+    /** Lists the lights of a room, which its objects are then drawn with. */
+    pub fn list_lights(lights: &[Option<Rc<SceneLight>>], camera: &Rc<dyn IRenderCamera>) {
+        let lights = lights.iter().flatten().filter_map(|light| {
+            let engine_light = light.light.borrow().clone()?;
+            Some((engine_light, light.group.get()))
+        });
+        ListedLights::give(lights, GlowLights::take_remembered().into_iter(), camera);
+    }
     pub fn light_instance(
         lights: &mut [Option<Rc<SceneLight>>],
         count: i32,
         instance: Option<&Rc<EngineInstance>>,
         group: u8,
+        surface: Option<Surface>,
         camera: Option<&Rc<dyn IRenderCamera>>,
     ) {
+        if ListedLights::are_used() {
+            ListedLights::select(LightSelection {
+                group,
+                effects: true,
+                surface,
+                sky: 0,
+            });
+            return;
+        }
         let mut found: Vec<Option<Rc<dyn EngineLight>>> =
             vec![None; Self::MAX_FOUND_LIGHTS as usize];
         let mut strengths = [0.0f32; Self::MAX_FOUND_LIGHTS as usize];

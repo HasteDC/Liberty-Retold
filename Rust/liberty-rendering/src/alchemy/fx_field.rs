@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use liberty_graphics::ParticleForce;
+
 use super::{
     FLBeamField, FLDustField, FxAirField, FxCollideField, FxGravityField, FxNode, FxNodeProperties,
     FxNodePropertiesBase, FxParticleMotion, FxRadialField, FxTurbulenceField,
@@ -85,6 +87,23 @@ impl FxField {
             FxField::Turbulence(field) => field.affect(particle),
             FxField::FLDust(field) => field.affect(node, particle, particle_age),
             FxField::FLBeam(_) => {}
+        }
+    }
+
+    /** Whether the graphics card can do what the field does. */
+    pub fn runs_on_card(&self) -> bool {
+        !matches!(self, FxField::FLDust(_))
+    }
+
+    /** What the field does to particles, as it was last prepared, for the graphics card. */
+    pub fn force(&self, node: &FxNode) -> Option<ParticleForce> {
+        match self {
+            FxField::Air(field) => Some(field.force()),
+            FxField::Gravity(field) => Some(field.force()),
+            FxField::Collide(field) => Some(field.force()),
+            FxField::Radial(field) => Some(field.force(node)),
+            FxField::Turbulence(field) => Some(field.force()),
+            FxField::FLDust(_) | FxField::FLBeam(_) => None,
         }
     }
 

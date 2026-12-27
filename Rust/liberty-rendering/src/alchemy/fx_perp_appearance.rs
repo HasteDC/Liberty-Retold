@@ -1,14 +1,15 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
+use liberty_graphics::{ParticleSprites, SpriteCurves, SpriteShape};
 use liberty_platform::PrimitiveType;
 
 use super::{
-    FxAppearance, FxBatchQueue, FxMath, FxNode, FxNodeProperties, FxParticleKind, FxParticleMotion,
-    FxPerpAppearanceProperties, FxPooledAppearance, FxRectAppearance, FxSphere, FxTextureInfo,
-    PerpParticle,
+    FxAppearance, FxBatchQueue, FxCardDraws, FxCardParticles, FxGlowSum, FxMath, FxNode,
+    FxNodeProperties, FxParticleKind, FxParticleMotion, FxPerpAppearanceProperties,
+    FxPooledAppearance, FxRectAppearance, FxSphere, FxTextureInfo, PerpParticle,
 };
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 pub(crate) struct FxPerpAppearance {
     pub pooled: FxPooledAppearance<PerpParticle>,
@@ -64,11 +65,7 @@ impl FxPerpAppearance {
                 .borrow_mut()
                 .particle_mut(particle)
                 .data
-                .up_direction = if motion.velocity.abs_diff_eq(Vec3::X, 0.001) {
-                Vec3::Z
-            } else {
-                Vec3::X
-            };
+                .up_direction = PerpParticle::first_up_direction(motion);
         }
     }
 
@@ -83,7 +80,7 @@ impl FxPerpAppearance {
         let renderer = node.renderer();
         let properties = Self::perp_properties(node);
         let parameter = node.parameter.get();
-        let lod = if self.pooled.particles.head().is_some() {
+        let lod = if self.pooled.has_particles() {
             properties.lod_curve.sample(parameter, node.intensity.get())
         } else {
             0.0
@@ -102,7 +99,7 @@ impl FxPerpAppearance {
     }
 
     pub fn update(&self, node: &FxNode, appearance: &FxAppearance, seconds: f32) {
-        appearance.start_update(node, seconds, self.pooled.particles.head().is_some());
+        appearance.start_update(node, seconds, self.pooled.has_particles());
         let properties = Self::perp_properties(node);
         self.texture(node).update_frame(
             properties.texture_crc.get(),
@@ -112,15 +109,82 @@ impl FxPerpAppearance {
             node.age.get(),
             seconds,
         );
-        appearance.apply_fields::<PerpParticle>(node, self.pooled.particles.head(), None);
-        self.pooled
-            .advance_particles(node, &node.renderer(), seconds);
+        self.pooled.move_particles(node, appearance, seconds);
     }
 
     pub fn draw(&self, node: &FxNode, appearance: &FxAppearance) {
-        if self.pooled.particles.head().is_some() {
+        if !self.pooled.has_particles() {
+            return;
+        }
+        if let Some(card) = self.pooled.on_card() {
+            self.draw_on_card(node, card);
+        } else {
             appearance.draw_batched(node, FxBatchQueue::Perp);
         }
+    }
+
+    fn draw_on_card(&self, node: &FxNode, card: &FxCardParticles) {
+        let renderer = node.renderer();
+        let properties = Self::perp_properties(node);
+        let parameter = node.parameter.get();
+        let level = properties.lod_curve.sample(parameter, node.intensity.get());
+        if level == 0.0 {
+            return;
+        }
+        let texture = self.texture(node);
+        let view_world = renderer.camera().inverse_transform() * node.world.get();
+        let curves = {
+            let pipeline = &mut *renderer.pipeline.borrow_mut();
+            SpriteCurves {
+                color: properties.color.card_place(pipeline),
+                alpha: properties.alpha.card_place(pipeline),
+                frame: properties.particle_texture_frame.card_place(pipeline),
+                size: properties.size.card_place(pipeline),
+                ..Default::default()
+            }
+        };
+        let sprites = card.make_sprites(
+            &renderer,
+            &ParticleSprites {
+                shape: SpriteShape::Flat {
+                    angle_fade: properties.viewing_angle_fade.get(),
+                },
+                curves,
+                parameter,
+                level,
+                to_view: Mat4::from(view_world),
+                camera: node
+                    .world
+                    .get()
+                    .inverse()
+                    .transform_point3(renderer.camera().position()),
+                frames: &texture.sprite_frames(properties),
+            },
+        );
+        if let Some(sprites) = sprites {
+            renderer.card_draws.borrow_mut().add(
+                properties.blend.get(),
+                texture.frame().texture(),
+                sprites,
+            );
+        }
+    }
+
+    /** Adds the light of the sprites. */
+    pub fn add_glow(&self, node: &FxNode, sum: &mut FxGlowSum) {
+        let properties = Self::perp_properties(node);
+        if !self.pooled.has_particles() || !FxCardDraws::only_adds(properties.blend.get()) {
+            return;
+        }
+        let parameter = node.parameter.get();
+        let level = properties.lod_curve.sample(parameter, node.intensity.get());
+        // It is seen from the front as often as from an edge.
+        let area = |age| {
+            let size = properties.size.sample(parameter, age) * level;
+            size * size * 0.5
+        };
+        self.pooled
+            .add_glow(node, properties, self.texture(node), area, sum);
     }
 
     pub fn begin_batch(&self, node: &FxNode, vertex_count: i32, index_count: i32) -> bool {

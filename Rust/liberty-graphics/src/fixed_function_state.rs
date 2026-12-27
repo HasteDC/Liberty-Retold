@@ -1,6 +1,7 @@
 use liberty_files::profile::ProfileSection;
 use liberty_platform::{FogMode, Log, LogSeverity, VertexFormat};
 
+use crate::Surface;
 use crate::fixed_function::{
     BlendKey, BoundTexture, DepthStencilKey, DrawConstants, FixedFunctionConstants,
     FixedFunctionDevice, LightConstants, LightingConstants, OutputStates, PixelConstants,
@@ -8,15 +9,18 @@ use crate::fixed_function::{
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawCall, Viewport};
+use crate::scene::{PartLayout, ShadowConstants, ShadowReach, ShortShadows, SunShadows, SunlitFog};
 use crate::state_tables::StateTables;
 use crate::{
-    CompareFunction, Material, MaterialColorSource, PipelineLight, PipelineTexture, RenderPipeline,
-    RenderStates, ScreenArea, StageStates, TextureFilter,
+    CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
+    PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates, TextureFilter,
 };
-use glam::{Mat4, Vec4};
+use glam::{Affine3, Mat4, Vec3, Vec4};
 
 const STAGE_COUNT: usize = RenderPipeline::STAGE_COUNT;
 const ALL_STAGES: u32 = (1u32 << STAGE_COUNT) - 1;
+/** From how many places along a surface seen at an angle the modern look reads its texture. */
+const MODERN_ANISOTROPY: u32 = 16;
 const POINT_MAGNIFICATION: u32 = 1;
 const POINT_MINIFICATION: u32 = 2;
 
@@ -60,6 +64,8 @@ pub(crate) struct FixedFunctionState {
     draw_dirty: bool,
     output_dirty: bool,
     samplers_dirty: u32,
+    /** From how many places textures are read, or 1 to read them as the game did. */
+    anisotropy: u32,
     textures_dirty: u32,
     draw_constants: DrawConstants,
     bound_format: Option<VertexFormat>,
@@ -67,6 +73,10 @@ pub(crate) struct FixedFunctionState {
     bound_textures: [Option<BoundTexture>; STAGE_COUNT],
     bound_samplers: [Option<(u64, wgpu::Sampler)>; STAGE_COUNT],
     texture_group: Option<TextureGroupKey>,
+    light_selection: Option<LightSelection>,
+    /** What the current draw is lit as. */
+    surface: Surface,
+    reflects: bool,
 }
 
 impl FixedFunctionState {
@@ -93,6 +103,7 @@ impl FixedFunctionState {
             draw_dirty: true,
             output_dirty: true,
             samplers_dirty: ALL_STAGES,
+            anisotropy: 1,
             textures_dirty: ALL_STAGES,
             draw_constants: DrawConstants::default(),
             bound_format: None,
@@ -100,6 +111,9 @@ impl FixedFunctionState {
             bound_textures: std::array::from_fn(|_| None),
             bound_samplers: std::array::from_fn(|_| None),
             texture_group: None,
+            light_selection: None,
+            surface: Surface::Plain,
+            reflects: false,
         }
     }
 
@@ -210,6 +224,7 @@ impl FixedFunctionState {
         for light in &self.light_slots {
             light.switch_off();
         }
+        self.light_selection = None;
         self.invalidate();
     }
 
@@ -297,6 +312,162 @@ impl FixedFunctionState {
         self.lighting_dirty = true;
     }
 
+    /** Whether the light on what is drawn now can be worked out for every pixel. */
+    pub fn lights_pixels(&self, device: &GraphicsDevice) -> bool {
+        device.in_modern_world()
+            && self
+                .functions
+                .as_ref()
+                .is_some_and(|functions| functions.scene.is_some())
+    }
+
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>, camera: Affine3) {
+        if let Some(scene) = &mut self.functions().scene {
+            scene.lights.set_lights(lights, camera);
+        }
+    }
+
+    pub fn begin_surroundings(&mut self, submission: u64) -> bool {
+        self.functions()
+            .scene
+            .as_mut()
+            .is_some_and(|scene| scene.surroundings.begin(submission))
+    }
+
+    pub fn end_surroundings(&mut self, device: &GraphicsDevice) -> bool {
+        self.functions()
+            .scene
+            .as_mut()
+            .is_some_and(|scene| scene.surroundings.end(&mut device.recorder().borrow_mut()))
+    }
+
+    pub fn forget_surroundings(&mut self) {
+        if let Some(scene) = &self.functions().scene {
+            scene.surroundings.forget();
+        }
+    }
+
+    pub fn begin_shadows(
+        &mut self,
+        submission: u64,
+        planets: &[(Vec3, f32)],
+        short: Option<ShortShadows>,
+    ) -> bool {
+        let (wide, high) = (self.projection.x_axis.x, self.projection.y_axis.y);
+        let spread = wide.recip().hypot(high.recip());
+        let Some(scene) = &mut self.functions().scene else {
+            return false;
+        };
+        let Some(sun) = scene.lights.sun() else {
+            return false;
+        };
+        let camera = scene.lights.camera();
+        let shadows = scene
+            .shadows
+            .begin(submission, sun, &camera, spread, planets, short);
+        if let Some(shadows) = shadows {
+            scene.lights.set_shadows(shadows);
+        }
+        shadows.is_some()
+    }
+
+    pub fn shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        let scene = self.functions().scene.as_ref()?;
+        scene.shadows.reach(place, radius)
+    }
+
+    pub fn short_shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        let scene = self.functions().scene.as_ref()?;
+        scene.shadows.short_reach(place, radius)
+    }
+
+    /** The shadows, and where parts whose vertices have this format have what is needed for them. */
+    pub fn shadow_parts(
+        &mut self,
+        format: VertexFormat,
+        topology: wgpu::PrimitiveTopology,
+    ) -> Option<(&mut SunShadows, PartLayout)> {
+        const POSITION: u32 = 0;
+        const TEXTURE: u32 = 4;
+        let functions = self.functions();
+        let layout = functions.layout(format);
+        let at = |location| {
+            let mut attributes = layout.vertex.iter();
+            attributes
+                .find(|attribute| attribute.shader_location == location)
+                .copied()
+        };
+        let layout = PartLayout {
+            format,
+            topology,
+            stride: layout.stride,
+            position: at(POSITION)?,
+            texture: at(TEXTURE),
+        };
+        Some((&mut functions.scene.as_mut()?.shadows, layout))
+    }
+
+    pub fn end_shadows(&mut self, device: &GraphicsDevice) {
+        if let Some(scene) = &mut self.functions().scene
+            && !scene.shadows.end(&mut device.recorder().borrow_mut())
+        {
+            scene.lights.set_shadows(ShadowConstants::NONE);
+        }
+    }
+
+    pub fn light_fog(&mut self, device: &GraphicsDevice, fog: &SunlitFog) {
+        let (projection, view, viewport) = (self.projection, self.view, self.viewport);
+        let world = device.modern_world();
+        let Some((world, light)) = world.and_then(|world| Some((world, world.fog_light.as_ref()?)))
+        else {
+            return;
+        };
+        let Some(scene) = &mut self.functions().scene else {
+            return;
+        };
+        if !scene.lights.has_shadows() {
+            return;
+        }
+        scene.lights.prepare(device.recorder(), projection, view);
+        if let Some((_, group)) = scene.lights.group() {
+            let mut recorder = device.recorder().borrow_mut();
+            let world = (&world.color, world.size);
+            light.draw(&mut recorder, fog, projection, &viewport, group, world);
+        }
+    }
+
+    pub fn select_listed_lights(&mut self, selection: Option<LightSelection>) {
+        if self.light_selection != selection {
+            self.light_selection = selection;
+            self.lighting_dirty = true;
+        }
+    }
+
+    /** Only one pass of a material reflects light, or it would do so once for every pass: the solid one, and of glass
+    the outside, which is drawn over its inside. */
+    fn choose_surface(&mut self) {
+        let surface = self.light_selection.map_or(Surface::Plain, |selection| {
+            selection.surface.unwrap_or(self.material.surface)
+        });
+        let blended = self.render.alpha_blend_enable;
+        let reflects = match surface {
+            Surface::Glass => blended,
+            _ => self.render.z_write_enable && !blended,
+        };
+        self.lighting_dirty |= (surface, reflects) != (self.surface, self.reflects);
+        (self.surface, self.reflects) = (surface, reflects);
+    }
+
+    fn prepare_listed_lights(&mut self, device: &GraphicsDevice) {
+        let (projection, view) = (self.projection, self.view);
+        let selected = self.light_selection.is_some();
+        if let Some(scene) = &mut self.functions().scene
+            && (selected || scene.lights.group().is_none())
+        {
+            scene.lights.prepare(device.recorder(), projection, view);
+        }
+    }
+
     pub fn destroy_light(&mut self, light: &PipelineLight) {
         self.light_slots[light.index() as usize] = PipelineLight::none();
         self.lighting_dirty |= light.enabled();
@@ -304,7 +475,6 @@ impl FixedFunctionState {
     }
 
     pub fn flush(&mut self, device: &GraphicsDevice, vertex_format: VertexFormat) {
-        let _ = device;
         if self.bound_format.is_none() {
             self.functions().bind();
         }
@@ -313,10 +483,26 @@ impl FixedFunctionState {
             self.bound_format = Some(vertex_format);
             self.draw_dirty = true;
         }
+        let anisotropy = if device.in_modern_world() {
+            MODERN_ANISOTROPY
+        } else {
+            1
+        };
+        if self.anisotropy != anisotropy {
+            self.anisotropy = anisotropy;
+            self.samplers_dirty = ALL_STAGES;
+        }
         self.find_changed_states();
         if self.output_dirty {
             self.write_output_states();
             self.output_dirty = false;
+        }
+        self.output.pixel_lighting = self.lights_pixels(device)
+            && self.render.lighting
+            && (vertex_format & VertexFormat::PositionKindMask) != VertexFormat::XyzRhw;
+        if self.output.pixel_lighting {
+            self.prepare_listed_lights(device);
+            self.choose_surface();
         }
         if self.transforms_dirty {
             self.write_transforms();
@@ -346,7 +532,7 @@ impl FixedFunctionState {
         topology: wgpu::PrimitiveTopology,
         vertices: (u64, &wgpu::Buffer, u64),
         indices: Option<(u64, &wgpu::Buffer, u64)>,
-        call: DrawCall,
+        call: DrawCall<'_>,
     ) {
         if self.texture_group.is_none() {
             let samplers: [(u64, wgpu::Sampler); STAGE_COUNT] = std::array::from_fn(|stage| {
@@ -493,6 +679,7 @@ impl FixedFunctionState {
             rasterizer,
             stencil_reference,
             viewport: shifted,
+            ..self.output
         };
     }
 
@@ -539,11 +726,26 @@ impl FixedFunctionState {
             LightingConstants::COLOR_VERTEX
         } else {
             0
+        }) | self.light_selection.map_or(0, |selection| {
+            LightingConstants::LISTED
+                | if selection.effects {
+                    LightingConstants::EFFECTS
+                } else {
+                    0
+                }
+                | (selection.group as u32) << LightingConstants::GROUP_SHIFT
+                | (selection.sky as u32) << LightingConstants::SKY_SHIFT
         });
         constants.material_sources = (self.render.diffuse_material_source.0 & 3)
             | (self.render.ambient_material_source.0 & 3) << 2
             | (self.render.specular_material_source.0 & 3) << 4
             | (self.render.emissive_material_source.0 & 3) << 6;
+        if self.surface.is_lit_by_the_game() {
+            constants.flags |= LightingConstants::LIT_BY_THE_GAME;
+        }
+        if self.reflects {
+            constants.finish = self.surface.finish();
+        }
         self.functions()
             .write_constants(FixedFunctionConstants::LIGHTING_SLOT, &constants);
     }
@@ -669,7 +871,7 @@ impl FixedFunctionState {
                 self.texture_group = None;
             }
             if (self.samplers_dirty & bit) != 0 {
-                let key = Self::sampler_of(&self.stages[stage]);
+                let key = Self::sampler_of(&self.stages[stage]).finer(self.anisotropy);
                 let sampler = self.functions().sampler(key);
                 self.bound_samplers[stage] = Some(sampler);
                 self.texture_group = None;
@@ -700,26 +902,7 @@ impl FixedFunctionState {
 
         let count = enabled.len().min(FixedFunctionConstants::LIGHTS);
         for (index, light) in enabled.iter().take(count).enumerate() {
-            let light = light.values();
-            let position = self.view.transform_point3(light.position);
-            let mut direction = self.view.transform_vector3(light.direction);
-            if direction.length_squared() > 0.0 {
-                direction = direction.normalize();
-            }
-            constants.lights[index] = LightConstants {
-                position: position.extend(light.r#type.0 as f32),
-                direction: direction.extend(light.range),
-                diffuse: light.diffuse,
-                specular: light.specular,
-                ambient: light.ambient,
-                attenuation: Vec4::new(
-                    light.constant_attenuation,
-                    light.linear_attenuation,
-                    light.quadratic_attenuation,
-                    light.falloff,
-                ),
-                spot: Vec4::new((light.theta / 2.0).cos(), (light.phi / 2.0).cos(), 0.0, 0.0),
-            };
+            constants.lights[index] = LightConstants::new(&light.values(), self.view);
         }
         constants.light_count = count as u32;
     }

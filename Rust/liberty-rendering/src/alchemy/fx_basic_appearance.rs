@@ -2,14 +2,15 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use liberty_graphics::textures::TextureFrame;
+use liberty_graphics::{ParticleSprites, SpriteCurves, SpriteShape};
 use liberty_platform::PrimitiveType;
 
 use super::{
-    BasicParticle, FxAppearance, FxBasicAppearanceProperties, FxBatchQueue, FxMath, FxNode,
-    FxNodeProperties, FxParticleKind, FxParticleMotion, FxPooledAppearance, FxSphere,
-    FxTextureInfo,
+    BasicParticle, FxAppearance, FxBasicAppearanceProperties, FxBatchQueue, FxCardDraws,
+    FxCardParticles, FxGlowSum, FxMath, FxNode, FxNodeProperties, FxParticleKind, FxParticleMotion,
+    FxPooledAppearance, FxSphere, FxTextureInfo,
 };
-use glam::{Affine3, Vec2, Vec3};
+use glam::{Affine3, Mat4, Vec2, Vec3};
 
 const BLUR_TIME: f32 = 0.033_333_3;
 
@@ -84,7 +85,7 @@ impl FxBasicAppearance {
         let renderer = node.renderer();
         let properties = Self::basic_properties(node);
         let parameter = node.parameter.get();
-        let lod = if self.pooled.particles.head().is_some() {
+        let lod = if self.pooled.has_particles() {
             properties.lod_curve.sample(parameter, node.intensity.get())
         } else {
             0.0
@@ -103,7 +104,7 @@ impl FxBasicAppearance {
     }
 
     pub fn update(&self, node: &FxNode, appearance: &FxAppearance, seconds: f32) {
-        appearance.start_update(node, seconds, self.pooled.particles.head().is_some());
+        appearance.start_update(node, seconds, self.pooled.has_particles());
         let properties = Self::basic_properties(node);
         self.texture(node).update_frame(
             properties.texture_crc.get(),
@@ -113,15 +114,88 @@ impl FxBasicAppearance {
             node.age.get(),
             seconds,
         );
-        appearance.apply_fields::<BasicParticle>(node, self.pooled.particles.head(), None);
-        self.pooled
-            .advance_particles(node, &node.renderer(), seconds);
+        self.pooled.move_particles(node, appearance, seconds);
     }
 
     pub fn draw(&self, node: &FxNode, appearance: &FxAppearance) {
-        if self.pooled.particles.head().is_some() {
+        if !self.pooled.has_particles() {
+            return;
+        }
+        if let Some(card) = self.pooled.on_card() {
+            self.draw_on_card(node, card);
+        } else {
             appearance.draw_batched(node, FxBatchQueue::Basic);
         }
+    }
+
+    fn draw_on_card(&self, node: &FxNode, card: &FxCardParticles) {
+        let renderer = node.renderer();
+        let properties = Self::basic_properties(node);
+        let parameter = node.parameter.get();
+        let level = properties.lod_curve.sample(parameter, node.intensity.get());
+        if level == 0.0 {
+            return;
+        }
+        let texture = self.texture(node);
+        let view_world = renderer.camera().inverse_transform() * node.world.get();
+        let curves = {
+            let pipeline = &mut *renderer.pipeline.borrow_mut();
+            SpriteCurves {
+                color: properties.color.card_place(pipeline),
+                alpha: properties.alpha.card_place(pipeline),
+                frame: properties.particle_texture_frame.card_place(pipeline),
+                size: properties.size.card_place(pipeline),
+                second: properties.rotate.card_place(pipeline),
+                third: properties.aspect.card_place(pipeline),
+            }
+        };
+        let sprites = card.make_sprites(
+            &renderer,
+            &ParticleSprites {
+                shape: if properties.quad_texture.get() {
+                    SpriteShape::Square {
+                        motion_blur: properties.motion_blur.get(),
+                    }
+                } else {
+                    SpriteShape::Triangle {
+                        half_frame: properties.triangle_texture.get(),
+                    }
+                },
+                curves,
+                parameter,
+                level,
+                to_view: Mat4::from(view_world),
+                camera: Vec3::ZERO,
+                frames: &texture.sprite_frames(properties),
+            },
+        );
+        if let Some(sprites) = sprites {
+            renderer.card_draws.borrow_mut().add(
+                properties.blend.get(),
+                texture.frame().texture(),
+                sprites,
+            );
+        }
+    }
+
+    /** Adds the light of the sprites. */
+    pub fn add_glow(&self, node: &FxNode, sum: &mut FxGlowSum) {
+        let properties = Self::basic_properties(node);
+        if !self.pooled.has_particles() || !FxCardDraws::only_adds(properties.blend.get()) {
+            return;
+        }
+        let parameter = node.parameter.get();
+        let level = properties.lod_curve.sample(parameter, node.intensity.get());
+        let area = |age| {
+            let size = properties.size.sample(parameter, age) * level;
+            if properties.quad_texture.get() {
+                size * size * 4.0 * properties.aspect.sample(parameter, age)
+            } else {
+                size * size * 5.196
+            }
+        };
+        self.pooled
+            .add_glow(node, properties, self.texture(node), area, sum);
     }
 
     pub fn begin_batch(&self, node: &FxNode, vertex_count: i32, index_count: i32) -> bool {

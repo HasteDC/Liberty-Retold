@@ -6,7 +6,7 @@ liberty_platform::open_enum! {
     }
 }
 
-use crate::AntiAliasing;
+use crate::{AntiAliasing, Lighting};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct BuffersInfo {
@@ -19,4 +19,5 @@ pub struct BuffersInfo {
     pub buffer_count: u32,
     pub flip: bool,
     pub anti_aliasing: AntiAliasing,
+    pub lighting: Lighting,
 }

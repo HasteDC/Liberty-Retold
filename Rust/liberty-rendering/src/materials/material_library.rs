@@ -10,6 +10,7 @@ use liberty_graphics::textures::TextureLibraryRef;
 use liberty_platform::{DacomCrc, Log, eq_ignore_case};
 
 use crate::materials::material_pattern::MaterialPattern;
+use crate::materials::surface_rules::SurfaceRules;
 use crate::materials::{
     MaterialBatcher, MaterialMapType, MaterialRef, MaterialServices, MaterialSet, MaterialTypes,
 };
@@ -189,6 +190,9 @@ impl MaterialLibrary {
         }
         material.initialize(&self.services);
         material.set_name(&name);
+        material.base().with_material(|values| {
+            values.surface = SurfaceRules::surface_of(material.type_name(), &name);
+        });
         self.materials.borrow_mut().insert(
             DacomCrc::compute_str(material_name),
             Entry {

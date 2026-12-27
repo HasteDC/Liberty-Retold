@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use super::{FxNode, FxNodeProperties, FxParticleMotion, FxRadialFieldProperties};
 use glam::Vec3;
+use liberty_graphics::ParticleForce;
 
 pub(crate) struct FxRadialField {
     negative_magnitude: Cell<f32>,
@@ -52,6 +53,21 @@ impl FxRadialField {
     pub fn prepare(&self, node: &FxNode, appearance: &FxNode) {
         self.center
             .set(node.get_relative_transform(appearance).translation);
+    }
+
+    /** What the field does, for the graphics card. */
+    pub fn force(&self, node: &FxNode) -> ParticleForce {
+        let properties = node.properties_as::<FxRadialFieldProperties>();
+        ParticleForce::Radial {
+            center: self.center.get(),
+            inverse_radius: self.inverse_radius.get(),
+            magnitude: self.negative_magnitude.get(),
+            share: self.blend.get(),
+            curve: properties
+                .attenuation
+                .card_place(&mut node.renderer().pipeline.borrow_mut()),
+            parameter: node.parameter.get(),
+        }
     }
 
     pub fn affect(&self, node: &FxNode, particle: &mut FxParticleMotion) {

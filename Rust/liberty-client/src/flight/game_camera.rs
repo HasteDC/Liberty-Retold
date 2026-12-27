@@ -35,6 +35,7 @@ use crate::flight::PlanetaryRings;
 use crate::flight::PlanetaryRingsPlanetRing;
 use crate::flight::Space;
 use crate::flight::StarEffects;
+use crate::flight::SunShadows;
 use crate::interface::UserCommand;
 use glam::{Affine3, Mat3, Vec2, Vec3};
 use liberty_engine::cameras::IFxCamera;
@@ -521,6 +522,7 @@ pub trait GameCamera: EngineCamera {
         lists.sort();
 
         RenderHost::pipeline().borrow_mut().states().cull_mode = CullMode::Clockwise;
+        SunShadows::throw(&camera);
         if CameraNebula::state() != NebulaView::Inside
             && ClientConfig::is_option_on(ConfigOption::Background)
         {

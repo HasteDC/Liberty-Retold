@@ -23,6 +23,7 @@ mod thn_constants;
 mod thn_kind;
 mod thn_script;
 mod thn_table;
+mod thn_text;
 mod thn_value;
 mod thorn_attach_entity_event;
 mod thorn_audio_properties;

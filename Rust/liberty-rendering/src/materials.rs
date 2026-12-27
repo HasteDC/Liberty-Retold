@@ -31,6 +31,7 @@ mod material_types;
 mod material_vertex_buffer;
 pub(crate) mod material_vertex_format;
 mod mesh_edges;
+pub(crate) mod surface_rules;
 mod uv_bone;
 mod uv_bone_context;
 

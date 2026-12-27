@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::fixed_function::StageArray;
+use crate::fixed_function::{FixedFunctionConstants, StageArray};
 use glam::Vec4;
 
 #[repr(C)]
@@ -19,5 +19,5 @@ pub(crate) struct PixelConstants {
     pub alpha_reference: u32,
     pub specular_enable: u32,
     pub no_texture: Vec4,
-    pub point_filters: [u32; 8],
+    pub point_filters: [u32; FixedFunctionConstants::STAGES],
 }

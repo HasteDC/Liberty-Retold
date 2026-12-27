@@ -245,6 +245,7 @@ impl DisplayManager {
         } else {
             mode.window_mode.set(requested.window_mode.get());
             mode.anti_aliasing.set(requested.anti_aliasing.get());
+            mode.lighting.set(requested.lighting.get());
             (width, height) = Self::native_size();
             color_depth = 32;
         }
@@ -535,6 +536,7 @@ impl DisplayManager {
             buffer_count: mode.buffer_count.get() as u32,
             flip: mode.flip.get(),
             anti_aliasing: mode.anti_aliasing.get(),
+            lighting: mode.lighting.get(),
             ..Default::default()
         };
         let mut made = BuffersInfo::default();
@@ -566,6 +568,7 @@ impl DisplayManager {
         result.flip.set(made.flip);
         result.window_mode.set(mode.window_mode.get());
         result.anti_aliasing.set(made.anti_aliasing);
+        result.lighting.set(made.lighting);
 
         Self::set_gamma();
         Self::lay_out(made.width, made.height);

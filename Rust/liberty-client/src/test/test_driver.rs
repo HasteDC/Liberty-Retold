@@ -44,6 +44,7 @@ use crate::test::InputRoute;
 use crate::test::JumpRoute;
 use crate::test::MeetRoute;
 use crate::test::MenuRoute;
+use crate::test::MenuScenesRoute;
 use crate::test::MissionAcceptRoute;
 use crate::test::MissionBattleRoute;
 use crate::test::MissionRunRoute;
@@ -57,11 +58,13 @@ use crate::test::MultiplayerTradeRoute;
 use crate::test::NeuroNetWindowsRoute;
 use crate::test::NewGameRoute;
 use crate::test::PickRoute;
+use crate::test::RoomScenesRoute;
 use crate::test::RouteSteps;
 use crate::test::SinglePlayerMissionRoute;
 use crate::test::SinglePlayerSaveRoute;
 use crate::test::SinglePlayerSessionsRoute;
 use crate::test::SolarFireRoute;
+use crate::test::SpaceViewRoute;
 use crate::test::StoryRoute;
 use crate::test::StorySceneRoute;
 use crate::test::Surroundings;
@@ -167,6 +170,9 @@ impl TestDriver {
         ThnRoute::ROUTE,
         AudioRoute::ROUTE,
         FramesRoute::ROUTE,
+        MenuScenesRoute::ROUTE,
+        RoomScenesRoute::ROUTE,
+        SpaceViewRoute::ROUTE,
         MultiplayerTradeRoute::ROUTE,
         MultiplayerRelogRoute::ROUTE,
         MultiplayerEquipmentRoute::ROUTE,

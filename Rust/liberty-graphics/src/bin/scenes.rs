@@ -3,7 +3,7 @@ mod tool {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use glam::{Mat4, Vec3, Vec4};
+    use glam::{Affine3, Mat4, Vec3, Vec4};
     use liberty_files::DataFolder;
     use liberty_files::file_systems::FileSystem;
     use liberty_files::profile::ProfileSection;
@@ -11,14 +11,17 @@ mod tool {
     use liberty_graphics::testing;
     use liberty_graphics::textures::{TextureLibrary, TextureLibraryRef};
     use liberty_graphics::{
-        BlendFactor, BuffersInfo, ColorDepth, CompareFunction, CullMode, DrawTrace, FillMode,
-        Light, Material, MaterialColorSource, PipelineTexture, PixelFormat, PixelRectangle,
-        RenderPipeline, RenderPipelineRef, TextureAddress, TextureArgument,
-        TextureCoordinateGeneration, TextureFilter, TextureOperation, TextureTransformFlags,
+        AntiAliasing, BlendFactor, BuffersInfo, ColorDepth, CompareFunction, CullMode, DrawTrace,
+        FillMode, Light, LightSelection, ListedLight, Material, MaterialColorSource,
+        PipelineTexture, PixelFormat, PixelRectangle, RenderPipeline, RenderPipelineRef, Surface,
+        TextureAddress, TextureArgument, TextureCoordinateGeneration, TextureFilter,
+        TextureOperation, TextureTransformFlags,
     };
     use liberty_platform::{DacomCrc, FogMode, LightType, PrimitiveType, VertexFormat};
 
     const SIZE: u32 = 256;
+
+    const SPHERE_RINGS: u32 = 16;
 
     const SCENES: &[&str] = &[
         "directional",
@@ -48,6 +51,9 @@ mod tool {
         "lit_textured",
         "vertex_buffers",
         "cube_reflection",
+        "enabled_lights",
+        "listed_lights",
+        "many_listed_lights",
     ];
 
     struct Geometry {
@@ -255,9 +261,9 @@ mod tool {
         }
     }
 
-    fn geometries() -> Vec<(&'static str, Geometry)> {
+    fn geometries(sphere_rings: u32) -> Vec<(&'static str, Geometry)> {
         vec![
-            ("sphere", sphere(16, 24)),
+            ("sphere", sphere(sphere_rings, sphere_rings * 3 / 2)),
             ("floor", floor_grid(8)),
             (
                 "quad",
@@ -384,6 +390,7 @@ mod tool {
                 specular: Vec4::new(1.0, 1.0, 1.0, 1.0),
                 emissive: Vec4::new(0.02, 0.02, 0.05, 1.0),
                 power: 24.0,
+                surface: Surface::Plain,
             };
             self.pipeline.borrow_mut().set_material(&material);
         }
@@ -663,11 +670,9 @@ mod tool {
                         stage.color_operation = TextureOperation(24);
                         stage.color_argument1 = TextureArgument::Current;
                         stage.color_argument2 = TextureArgument::TextureFactor;
-                        stage.alpha_operation = TextureOperation::Disable;
-                        let stage = pipeline.stage(4);
-                        stage.color_operation = TextureOperation(19);
-                        stage.color_argument1 = TextureArgument::Current;
-                        stage.color_argument2 = TextureArgument::Diffuse;
+                        stage.alpha_operation = TextureOperation(19);
+                        stage.alpha_argument1 = TextureArgument::Current;
+                        stage.alpha_argument2 = TextureArgument::Diffuse;
                     }
                     self.draw("quad", PrimitiveType::TriangleList);
                 }
@@ -911,22 +916,133 @@ mod tool {
                     }
                     self.draw("sphere", PrimitiveType::TriangleList);
                 }
+                // The same lights, enabled and listed, give the same picture in the world.
+                "enabled_lights" | "listed_lights" => {
+                    self.camera();
+                    self.world(0.0, 0.0, -6.0);
+                    self.lit();
+                    self.material();
+                    let lights = [
+                        Light {
+                            r#type: LightType::Directional,
+                            direction: Vec3::new(-0.6, -0.5, -0.6),
+                            diffuse: Vec4::new(0.2, 0.2, 0.25, 1.0),
+                            ..Self::base_light()
+                        },
+                        Light {
+                            r#type: LightType::Point,
+                            position: Vec3::new(1.5, 1.2, -3.0),
+                            range: 2.6,
+                            quadratic_attenuation: 0.05,
+                            constant_attenuation: 0.4,
+                            ..Self::base_light()
+                        },
+                        Light {
+                            r#type: LightType::Spot,
+                            position: Vec3::new(0.0, 2.5, -3.0),
+                            direction: Vec3::new(0.1, -1.0, -1.1),
+                            constant_attenuation: 1.0,
+                            theta: 0.35,
+                            phi: 0.8,
+                            falloff: 1.5,
+                            ..Self::base_light()
+                        },
+                    ];
+                    if scene == "listed_lights" {
+                        let mut pipeline = self.pipeline.borrow_mut();
+                        pipeline.list_lights(
+                            lights
+                                .map(|light| ListedLight {
+                                    light,
+                                    ..ListedLight::default()
+                                })
+                                .to_vec(),
+                            Affine3::IDENTITY,
+                        );
+                        pipeline.select_listed_lights(Some(LightSelection::default()));
+                    } else {
+                        lights.into_iter().for_each(|light| self.light(light));
+                    }
+                    self.draw("sphere", PrimitiveType::TriangleList);
+                }
+                "many_listed_lights" => {
+                    self.camera();
+                    self.lit();
+                    self.material();
+                    let part = |index: usize, step: f32| (index as f32 * step).fract();
+                    let falling: Rc<[f32]> = (0..=ListedLight::CURVE_STEPS)
+                        .map(|step| 1.0 - step as f32 / ListedLight::CURVE_STEPS as f32)
+                        .collect();
+                    let lights = (0..400)
+                        .map(|index| {
+                            let depth = 4.0 + 50.0 * part(index, 0.618_034);
+                            ListedLight {
+                                light: Light {
+                                    r#type: LightType::Point,
+                                    position: Vec3::new(
+                                        (part(index, 0.754_878) - 0.5) * depth * 1.3,
+                                        (part(index, 0.569_840) - 0.5) * depth * 1.3,
+                                        -depth,
+                                    ),
+                                    diffuse: ListedLight::energy_of(Vec4::new(
+                                        part(index, 0.31),
+                                        part(index, 0.47),
+                                        part(index, 0.73),
+                                        1.0,
+                                    )),
+                                    range: 0.5 + 4.0 * part(index, 0.27),
+                                    constant_attenuation: 1.0,
+                                    ..Self::base_light()
+                                },
+                                group: (index % 2) as u8,
+                                from_effect: index % 5 == 0,
+                                curve: (index % 3 == 0).then(|| falling.clone()),
+                                length: 0.0,
+                            }
+                        })
+                        .collect();
+                    self.pipeline
+                        .borrow_mut()
+                        .list_lights(lights, Affine3::IDENTITY);
+                    for index in 0..160 {
+                        let depth = 5.0 + 45.0 * part(index, 0.618_034);
+                        self.world(
+                            (part(index, 0.819_173) - 0.5) * depth * 1.2,
+                            (part(index, 0.671_044) - 0.5) * depth * 1.2,
+                            -depth,
+                        );
+                        self.pipeline
+                            .borrow_mut()
+                            .select_listed_lights(Some(LightSelection {
+                                group: (index % 2) as u8,
+                                effects: index % 3 != 0,
+                                ..LightSelection::default()
+                            }));
+                        self.draw("sphere", PrimitiveType::TriangleList);
+                    }
+                }
                 _ => panic!("no scene {scene}"),
             }
         }
     }
 
-    fn scenes(data: &str, output: &str, textures: &str) {
+    fn scenes(
+        data: &str,
+        output: &str,
+        textures: &str,
+        world: Option<AntiAliasing>,
+        sphere_rings: u32,
+    ) {
         DataFolder::open(data);
         let _ = FileSystem::create_directory(&FileSystem::join(output, "geometry"));
-        for (name, geometry) in geometries() {
+        for (name, geometry) in geometries(sphere_rings) {
             FileSystem::write_all_bytes(
                 &FileSystem::join(output, &format!("geometry/{name}.bin")),
                 &geometry.to_bytes(),
             )
             .expect("the geometry is written");
         }
-        let geometry: Vec<(String, Geometry)> = geometries()
+        let geometry: Vec<(String, Geometry)> = geometries(sphere_rings)
             .into_iter()
             .map(|(name, _)| {
                 let bytes = FileSystem::read_all_bytes(&FileSystem::join(
@@ -989,7 +1105,8 @@ mod tool {
                     presentation_interval: 0,
                     buffer_count: 2,
                     flip: true,
-                    ..Default::default()
+                    anti_aliasing: world.unwrap_or_default(),
+                    lighting: Default::default(),
                 };
                 let mut pipeline = pipeline.borrow_mut();
                 assert!(
@@ -999,10 +1116,14 @@ mod tool {
                 pipeline.set_trace(Some(trace.clone()));
                 pipeline.set_clear_color(0xFF203050);
                 pipeline.begin_scene();
+                if world.is_some() {
+                    pipeline.begin_world();
+                }
                 pipeline.clear(true, true, None);
             }
             scenes.run(scene);
             let mut pipeline = pipeline.borrow_mut();
+            pipeline.end_world();
             pipeline.end_scene();
             pipeline.capture_next_frame(Some(&FileSystem::join(output, &format!("{scene}.bmp"))));
             pipeline.present();
@@ -1409,9 +1530,18 @@ mod tool {
     pub fn main() {
         let arguments: Vec<String> = std::env::args().collect();
         match arguments.get(1).map(String::as_str) {
-            Some("scenes") if arguments.len() >= 5 => {
-                scenes(&arguments[2], &arguments[3], &arguments[4])
-            }
+            Some("scenes") if arguments.len() >= 5 => scenes(
+                &arguments[2],
+                &arguments[3],
+                &arguments[4],
+                arguments
+                    .get(5)
+                    .and_then(|name| AntiAliasing::from_name(name)),
+                arguments
+                    .get(6)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(SPHERE_RINGS),
+            ),
             Some("decode") if arguments.len() >= 4 => decode(&arguments[2], &arguments[3]),
             Some("stored") if arguments.len() >= 6 => {
                 stored(&arguments[2], &arguments[3], &arguments[4], &arguments[5])
@@ -1427,7 +1557,7 @@ mod tool {
             ),
             _ => {
                 println!(
-                    "liberty-graphics-scenes scenes <data> <output> <textures.txt> | decode <data> <output.txt> | compare <left> <right> <difference> [tolerance]"
+                    "liberty-graphics-scenes scenes <data> <output> <textures.txt> [anti-aliasing of the world they are drawn in] [rings of the sphere, up to 200] | decode <data> <output.txt> | compare <left> <right> <difference> [tolerance]"
                 );
             }
         }

@@ -9,19 +9,23 @@ use liberty_platform::{FrameClock, Log, LogSeverity, PrimitiveType, VertexFormat
 
 use crate::bitmaps::Bitmaps;
 use crate::draw_tracer::{DrawTraceRef, DrawTracer};
+use crate::fixed_function::FixedFunctionConstants;
 use crate::fixed_function_state::FixedFunctionState;
 use crate::graphics_device::{ERROR_DEVICE_REMOVED, GraphicsDevice};
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{DrawCall, Viewport};
+use crate::particles::ParticleSystem;
 use crate::pipeline_options::PipelineOptions;
 use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
+use crate::scene::{PartShape, ShadowPart, ShadowReach, ShortShadows, SunlitFog};
 use crate::text_painter::TextPainter;
 use crate::{
-    AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, Material,
+    AntiAliasing, BuffersInfo, ColorDepth, CopyPlace, DeviceAbilities, DisplayMode, LightSelection,
+    Lighting, ListedLight, Material, ParticleForce, ParticleSprites, ParticleStart,
     PipelineIndexBuffer, PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat,
-    PixelRectangle, RenderStates, ScreenArea, StageStates, TextureOperation,
+    PixelRectangle, RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
 };
-use glam::{Mat4, Vec4};
+use glam::{Affine3, Mat4, Vec3, Vec4};
 
 pub type RenderPipelineRef = Rc<RefCell<RenderPipeline>>;
 
@@ -49,7 +53,7 @@ pub struct RenderPipeline {
 }
 
 impl RenderPipeline {
-    pub const STAGE_COUNT: usize = 8;
+    pub const STAGE_COUNT: usize = FixedFunctionConstants::STAGES;
 
     fn stop_resources(&mut self) {
         for buffer in self.vertex_buffers.iter() {
@@ -409,10 +413,53 @@ impl RenderPipeline {
         indices: &[u16],
         index_count: u32,
     ) -> bool {
+        self.draw_vertex_buffer(
+            r#type,
+            vertex_buffer,
+            base_vertex,
+            vertex_count,
+            indices,
+            index_count,
+            None,
+        )
+    }
+
+    /** Draws the same once for each place, with the states, the material and the transform that are set. */
+    pub fn draw_copies(
+        &mut self,
+        r#type: PrimitiveType,
+        vertex_buffer: &PipelineVertexBuffer,
+        vertex_count: u32,
+        indices: &[u16],
+        places: &[CopyPlace],
+    ) -> bool {
+        self.draw_vertex_buffer(
+            r#type,
+            vertex_buffer,
+            0,
+            vertex_count,
+            indices,
+            indices.len() as u32,
+            Some(places),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_vertex_buffer(
+        &mut self,
+        r#type: PrimitiveType,
+        vertex_buffer: &PipelineVertexBuffer,
+        base_vertex: u32,
+        vertex_count: u32,
+        indices: &[u16],
+        index_count: u32,
+        places: Option<&[CopyPlace]>,
+    ) -> bool {
         if *vertex_buffer == PipelineVertexBuffer::none()
             || vertex_count == 0
             || indices.is_empty()
             || index_count == 0
+            || places.is_some_and(<[CopyPlace]>::is_empty)
         {
             return false;
         }
@@ -443,6 +490,14 @@ impl RenderPipeline {
             &PipelineIndexBuffer::none(),
             base_vertex,
         );
+        let count = Self::element_count(r#type, primitives);
+        let base_vertex = base_vertex as i32;
+        let copies = places.map(|places| {
+            (
+                self.state.functions().upload_copies(places),
+                places.len() as u32,
+            )
+        });
         let submission = self.submission();
         let resource = vertex_buffer.resource();
         let buffer = resource.as_ref().expect("the vertex buffer is bound");
@@ -453,10 +508,19 @@ impl RenderPipeline {
             topology,
             (buffer.id(), buffer.buffer(), 0),
             Some((index_id, &index_buffer, 0)),
-            DrawCall::Indexed {
-                count: Self::element_count(r#type, primitives),
-                first: start_index,
-                base_vertex: base_vertex as i32,
+            match &copies {
+                Some(((id, values, offset), copies)) => DrawCall::Copies {
+                    count,
+                    first: start_index,
+                    base_vertex,
+                    values: (*id, values, *offset),
+                    copies: *copies,
+                },
+                None => DrawCall::Indexed {
+                    count,
+                    first: start_index,
+                    base_vertex,
+                },
             },
         );
         true
@@ -553,6 +617,92 @@ impl RenderPipeline {
             },
         );
         true
+    }
+
+    /** Gives up all particles, and makes room for this many new ones. Returns whether the graphics card can move them;
+    if not, they have to be moved and drawn by the caller. */
+    pub fn create_particles(&mut self, capacity: u32) -> bool {
+        let context = self.device.context().clone();
+        let mut recorder = self.device.recorder().borrow_mut();
+        recorder.submit();
+        recorder.particles = ParticleSystem::new(&context, capacity);
+        recorder.particles.is_some()
+    }
+
+    fn with_particles<R>(&self, work: impl FnOnce(&mut ParticleSystem) -> R) -> Option<R> {
+        self.device
+            .recorder()
+            .borrow_mut()
+            .particles
+            .as_mut()
+            .map(work)
+    }
+
+    /** Adds a curve or a ramp of curves for particles, and returns where it is. Both are lists of an easing, the number
+    of keys, and for every key its place and its value: a number, a colour, or for ramps where a curve is. */
+    pub fn add_particle_curve(&mut self, words: Vec<u32>) -> u32 {
+        self.with_particles(|particles| particles.add_curve(words))
+            .unwrap_or(0)
+    }
+
+    pub fn start_particle(&mut self, start: ParticleStart) {
+        self.with_particles(|particles| particles.start(start));
+    }
+
+    /** Moves the particles in these slots by the forces, one after the other, and their velocity. */
+    pub fn step_particles(&mut self, slots: &[u32], seconds: f32, forces: &[ParticleForce]) {
+        if !slots.is_empty() {
+            self.with_particles(|particles| particles.step(slots, seconds, forces));
+        }
+    }
+
+    /** Has the graphics card make the sprites of the particles in these slots, in the space of the camera. They are to
+    be drawn by `draw_sprites` later. */
+    pub fn make_sprites(
+        &mut self,
+        sprites: &ParticleSprites,
+        slots: &[u32],
+    ) -> Option<SpriteRange> {
+        if slots.is_empty() {
+            return None;
+        }
+        self.with_particles(|particles| particles.make_sprites(sprites, slots))
+    }
+
+    /** Draws sprites with the states and the texture that are set, the first ones first. */
+    pub fn draw_sprites(&mut self, ranges: &[SpriteRange]) {
+        const FORMAT: VertexFormat =
+            VertexFormat(VertexFormat::Xyz.0 | VertexFormat::Diffuse.0 | VertexFormat::Texture1.0);
+        let drawable = !ranges.is_empty() && self.can_draw("DrawSprites");
+        if drawable {
+            self.state.flush(&self.device, FORMAT);
+        }
+        let Some(draws) = self.with_particles(|particles| particles.take_draws(ranges)) else {
+            return;
+        };
+        if !drawable {
+            return;
+        }
+        self.trace_draw(
+            "DrawSprites",
+            PrimitiveType::TriangleList,
+            FORMAT,
+            ranges.iter().map(|range| range.count() * 2).sum(),
+            &PipelineVertexBuffer::none(),
+            &PipelineIndexBuffer::none(),
+            0,
+        );
+        let submission = self.submission();
+        for draw in &draws {
+            self.state.draw(
+                submission,
+                FORMAT,
+                wgpu::PrimitiveTopology::TriangleList,
+                (draw.id, &draw.vertices, 0),
+                Some((draw.indices_id, &draw.indices, 0)),
+                DrawCall::IndexedParts(&draw.parts),
+            );
+        }
     }
 
     pub fn text_atlas_size(&self) -> Option<[u32; 2]> {
@@ -832,6 +982,134 @@ impl RenderPipeline {
         PipelineLight::new(Some(self.self_ref.clone()))
     }
 
+    /** Whether draws take their light from the lights of the scene, given to `list_lights`. If not, the lights that
+    reach an object have to be enabled for it. */
+    pub fn takes_listed_lights(&self) -> bool {
+        self.buffers_created && self.state.lights_pixels(&self.device)
+    }
+
+    /** Sets the lights of the scene as seen from its camera, and the place and orientation of that camera. */
+    pub fn list_lights(&mut self, lights: Vec<ListedLight>, camera: Affine3) {
+        if self.takes_listed_lights() {
+            self.state.list_lights(lights, camera);
+        }
+    }
+
+    /** Has all that is drawn until `end_surroundings`, as seen by a camera that is not turned, be the sky that the
+    light from all sides comes from. It is not shown. Returns whether the pipeline can do so. */
+    pub fn begin_surroundings(&mut self) -> bool {
+        let submission = self.submission();
+        self.takes_listed_lights() && self.state.begin_surroundings(submission)
+    }
+
+    /** Returns whether the light could be worked out. If not, it can be tried again later. */
+    pub fn end_surroundings(&mut self) -> bool {
+        self.state.end_surroundings(&self.device)
+    }
+
+    /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`.
+    `planets` are the places of the nearest ones, seen from the camera, and their radii, and `short` is what short shadows
+    are like, if there will be any. Returns whether there is a sun, and the pipeline can do so. */
+    pub fn begin_shadows(&mut self, planets: &[(Vec3, f32)], short: Option<ShortShadows>) -> bool {
+        let submission = self.submission();
+        self.takes_listed_lights()
+            && self.view_space_lights()
+            && self.state.begin_shadows(submission, planets, short)
+    }
+
+    /** Where something at a place seen from the camera throws its shadow, if the player can see it. */
+    pub fn shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        self.state.shadow_reach(place, radius)
+    }
+
+    /** The same for a short shadow. */
+    pub fn short_shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        self.state.short_shadow_reach(place, radius)
+    }
+
+    /** Has a part throw its shadow. `place` turns and moves it into the space of the camera. */
+    pub fn throw_shadow(&mut self, reach: ShadowReach, place: &Affine3, part: &ShadowPart<'_>) {
+        self.throw(reach, false, place, part);
+    }
+
+    /** Has a part throw a short shadow. It has to be closed. */
+    pub fn throw_short_shadow(
+        &mut self,
+        reach: ShadowReach,
+        place: &Affine3,
+        part: &ShadowPart<'_>,
+    ) {
+        self.throw(reach, true, place, part);
+    }
+
+    fn throw(
+        &mut self,
+        reach: ShadowReach,
+        is_short: bool,
+        place: &Affine3,
+        part: &ShadowPart<'_>,
+    ) {
+        let topology = match part.primitives {
+            PrimitiveType::TriangleList => wgpu::PrimitiveTopology::TriangleList,
+            PrimitiveType::TriangleStrip => wgpu::PrimitiveTopology::TriangleStrip,
+            _ => return,
+        };
+        let submission = self.submission();
+        let (vertices, indices) = (part.vertices.resource(), part.indices.resource());
+        let (Some(vertices), Some(indices)) = (vertices.as_ref(), indices.as_ref()) else {
+            return;
+        };
+        if part.first as u64 + part.count as u64 > indices.count() as u64 {
+            return;
+        }
+        vertices.mark_used(submission);
+        indices.mark_used(submission);
+        let picture = part.holes.map(PipelineTexture::resource);
+        let holes = picture.as_ref().and_then(|texture| {
+            let texture = texture.as_ref()?;
+            Some((texture.id(), texture.view()?))
+        });
+        let shape = PartShape {
+            holes: holes.map_or(0, |(id, _)| id),
+            vertices: vertices.id(),
+            indices: indices.id(),
+            first: part.first,
+            count: part.count,
+            base_vertex: part.base_vertex as i32,
+            ..PartShape::default()
+        };
+        let parts = self.state.shadow_parts(vertices.vertex_format(), topology);
+        if let Some((shadows, layout)) = parts {
+            let buffers = [vertices.buffer(), indices.buffer()];
+            let holes = holes.map(|(_, view)| view);
+            shadows.throw(reach, is_short, place, shape, &layout, buffers, holes);
+        }
+    }
+
+    pub fn end_shadows(&mut self) {
+        self.state.end_shadows(&self.device);
+    }
+
+    /** Has the sun shine into fog that all of the world is drawn with already, if it has a sun and the pipeline can do so.
+    The projection has to be the one the world was drawn with. */
+    pub fn light_fog(&mut self, fog: &SunlitFog) {
+        if self.buffers_created {
+            self.state.light_fog(&self.device, fog);
+        }
+    }
+
+    /** Has light come evenly from all sides again. */
+    pub fn forget_surroundings(&mut self) {
+        if self.buffers_created {
+            self.state.forget_surroundings();
+        }
+    }
+
+    /** Has the chosen lights of the scene shine on what is drawn next, besides the lights that are enabled. */
+    pub fn select_listed_lights(&mut self, selection: Option<LightSelection>) {
+        self.state.select_listed_lights(selection);
+    }
+
     pub(crate) fn track_light(&mut self, light: &PipelineLight) -> bool {
         if !self.buffers_created {
             return false;
@@ -953,37 +1231,20 @@ impl RenderPipeline {
         &self.abilities
     }
 
-    pub fn get_display_mode_count(&self, count: &mut u32) {
-        *count = self.device.modes().len() as u32 * 2;
-    }
-
-    pub fn get_display_mode(&self, index: u32, mode: &mut DisplayMode) -> bool {
-        *mode = DisplayMode::default();
-        self.try_get_mode(index, mode) && !self.is_bad_mode(*mode)
-    }
-
-    fn is_bad_mode(&self, mode: DisplayMode) -> bool {
-        self.abilities.bad_mode_width() != 0 && mode.width >= self.abilities.bad_mode_width()
-    }
-
-    fn try_get_mode(&self, index: u32, mode: &mut DisplayMode) -> bool {
-        *mode = DisplayMode::default();
-        let modes = self.device.modes();
-        let count = modes.len() as u32;
-        if index >= count * 2 {
-            return false;
-        }
-        let output = modes[(index % count) as usize];
-        *mode = DisplayMode {
-            width: output.width,
-            height: output.height,
-            pixel_format: if index < count {
-                PixelFormat::X8R8G8B8
-            } else {
-                PixelFormat::R5G6B5
-            },
-        };
-        true
+    /** The modes of the monitor that the game can use. The system takes long to list them, so this is not to be asked for
+    each of them. */
+    pub fn display_modes(&self) -> Vec<DisplayMode> {
+        let bad_width = self.abilities.bad_mode_width();
+        self.device
+            .modes()
+            .into_iter()
+            .filter(|mode| bad_width == 0 || mode.width < bad_width)
+            .map(|mode| DisplayMode {
+                width: mode.width,
+                height: mode.height,
+                pixel_format: PixelFormat::X8R8G8B8,
+            })
+            .collect()
     }
 
     pub fn create_buffers(
@@ -1022,11 +1283,16 @@ impl RenderPipeline {
             ));
             anti_aliasing = AntiAliasing::Off;
         }
+        let lighting = if self.supports_lighting(requested.lighting) {
+            requested.lighting
+        } else {
+            Lighting::Original
+        };
         if requested.width == 0
             || requested.height == 0
             || !self
                 .device
-                .create_targets(window, requested.width, requested.height, anti_aliasing)
+                .create_targets(window, width, height, anti_aliasing, lighting)
         {
             return false;
         }
@@ -1048,6 +1314,7 @@ impl RenderPipeline {
             buffer_count: 2,
             flip: !flip || requested.presentation_interval == 0,
             anti_aliasing,
+            lighting,
         };
         *made = self.buffers;
         self.buffers_created = true;
@@ -1101,6 +1368,10 @@ impl RenderPipeline {
     pub fn supports_anti_aliasing(&self, anti_aliasing: AntiAliasing) -> bool {
         self.device
             .supports(anti_aliasing, self.buffers.width, self.buffers.height)
+    }
+
+    pub fn supports_lighting(&self, lighting: Lighting) -> bool {
+        lighting == Lighting::Original || self.device.lights_pixels()
     }
 
     pub fn destroy_buffers(&mut self) {

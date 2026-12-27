@@ -1,9 +1,22 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
-use super::{AlchemyRenderer, FxNodeRef, FxParticleMotion, FxPool};
+use glam::Vec3;
+
+use super::{AlchemyRenderer, FxCardPool, FxNodeRef, FxParticleMotion, FxPool};
 
 pub(crate) trait FxParticleKind: Default + Sized + 'static {
     fn pool(renderer: &AlchemyRenderer) -> &RefCell<FxPool<Self>>;
+
+    /** The pool on the graphics card, if it can move and draw this kind. */
+    fn card_pool(_renderer: &AlchemyRenderer) -> Option<Rc<RefCell<FxCardPool>>> {
+        None
+    }
+
+    /** Which way a new particle is turned, if that matters. */
+    fn first_up_direction(_motion: &FxParticleMotion) -> Vec3 {
+        Vec3::ZERO
+    }
 }
 
 pub(crate) struct FxParticle<TData> {

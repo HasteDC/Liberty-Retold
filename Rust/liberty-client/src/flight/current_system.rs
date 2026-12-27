@@ -8,6 +8,7 @@ use crate::common::EngineCameraBase;
 use crate::common::EngineLightBase;
 use crate::common::FrameTiming;
 use crate::common::GlCapability;
+use crate::common::ListedLights;
 use crate::common::OpenGl;
 use crate::common::Rgb;
 use crate::common::ShapeMap;
@@ -67,6 +68,8 @@ use liberty_game::common::SystemId;
 use liberty_game::common::Universe;
 use liberty_game::common::UniverseStarSystem;
 use liberty_game::common::ZoneProperties;
+use liberty_graphics::LightSelection;
+use liberty_graphics::Surface;
 use liberty_platform::FloatConversion;
 use liberty_platform::Log;
 use std::cell::Cell;
@@ -702,6 +705,7 @@ impl CurrentSystem {
         nebula: Option<&Rc<NebulaeNebula>>,
         immersion: f32,
         include_effect_lights: bool,
+        surface: Option<Surface>,
     ) {
         OpenGl::disable(GlCapability::Fog);
 
@@ -740,6 +744,21 @@ impl CurrentSystem {
         }
 
         EngineLightBase::set_ambient(light);
+
+        if ListedLights::are_used() {
+            GameLightBase::select_listed_lights(
+                camera,
+                position,
+                radius,
+                LightSelection {
+                    group: 0,
+                    effects: include_effect_lights,
+                    surface,
+                    sky: ((1.0 - immersion.clamp(0.0, 1.0)) * 255.0) as u8,
+                },
+            );
+            return;
+        }
 
         let mut lights = vec![None; Self::MAX_OBJECT_LIGHTS as usize];
         let count = GameLightBase::find_near(

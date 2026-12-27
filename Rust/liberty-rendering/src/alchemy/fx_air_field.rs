@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use super::{FxAirFieldProperties, FxNode, FxNodeProperties, FxParticleMotion};
 use glam::Vec3;
+use liberty_graphics::ParticleForce;
 
 pub(crate) struct FxAirField {
     magnitude: Cell<f32>,
@@ -51,6 +52,14 @@ impl FxAirField {
             node.get_relative_transform(appearance)
                 .transform_vector3(Vec3::new(0.0, self.magnitude.get(), 0.0)),
         );
+    }
+
+    /** What the field does, for the graphics card. */
+    pub fn force(&self) -> ParticleForce {
+        ParticleForce::Toward {
+            velocity: self.target.get(),
+            share: self.share.get(),
+        }
     }
 
     pub fn affect(&self, particle: &mut FxParticleMotion) {

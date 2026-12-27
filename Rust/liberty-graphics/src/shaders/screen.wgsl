@@ -26,20 +26,6 @@ fn present_pixel_main(input: ScreenVertex) -> @location(0) vec4<f32> {
         1.0);
 }
 
-override scale: u32 = 1u;
-
-@fragment
-fn downsample_pixel_main(input: ScreenVertex) -> @location(0) vec4<f32> {
-    let origin = vec2<u32>(input.position.xy) * scale;
-    var sum = vec4<f32>(0.0);
-    for (var y = 0u; y < scale; y++) {
-        for (var x = 0u; x < scale; x++) {
-            sum += textureLoad(frame, origin + vec2<u32>(x, y), 0);
-        }
-    }
-    return sum / f32(scale * scale);
-}
-
 struct ClearValues {
     clear_colour: vec4<f32>,
     clear_depth: f32,

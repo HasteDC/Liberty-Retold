@@ -355,6 +355,7 @@ impl DepthSortItemLists {
         AsteroidFields::draw(&render_camera);
         self.draw_list(camera, DepthSortListIndex::NomadNebula, false);
         CameraNebula::required_current().draw_clouds(&render_camera);
+        CameraNebula::required_current().light_fog(&render_camera);
     }
     pub fn add(list: DepthSortListIndex, item: &Rc<dyn DepthSortItem>) {
         DEPTH_SORT_LISTS_2.with(|cell| cell.borrow_mut()[list as usize].push(item.clone()));

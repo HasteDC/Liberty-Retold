@@ -4,6 +4,7 @@ use liberty_files::profile::try_parse_double;
 
 use crate::lua_constant_type::LuaConstantType;
 use crate::thn_constants::ThnConstants;
+use crate::thn_text::ThnText;
 use crate::{ThnKind, ThnTable, ThnValue};
 
 struct OpCode;
@@ -117,6 +118,8 @@ impl OpCode {
     }
 }
 
+const COMPILED: u8 = 0x1B;
+
 const VERSION: u8 = 0x32;
 
 const LIST_FIELDS_PER_FLUSH: i32 = 64;
@@ -135,6 +138,9 @@ pub struct ThnScript;
 
 impl ThnScript {
     pub fn load(bytes: &[u8]) -> Result<Rc<ThnTable>, String> {
+        if bytes.first().is_some_and(|&byte| byte != COMPILED) {
+            return ThnText::load(bytes);
+        }
         let mut reader = ChunkReader::new(bytes);
         if reader.read(4)? != b"\x1BLua"
             || reader.read_byte()? != VERSION
@@ -365,7 +371,7 @@ fn constant_name(constants: &[ThnValue], index: i32) -> Result<String, String> {
     }
 }
 
-fn get_global(globals: &ThnTable, name: &str) -> Result<ThnValue, String> {
+pub(crate) fn get_global(globals: &ThnTable, name: &str) -> Result<ThnValue, String> {
     let global = globals.get(&ThnValue::from(name));
     if !global.is_nil() {
         return Ok(global);

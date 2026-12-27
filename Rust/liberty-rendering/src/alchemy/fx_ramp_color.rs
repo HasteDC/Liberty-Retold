@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use super::{FxColors, FxEasing, FxLeafRamp};
+use super::{FxColors, FxEasing, FxLeafRamp, IFxCardCurve};
 
 pub(crate) struct FxRampColor {
     ramp: FxLeafRamp<u32>,
@@ -68,5 +68,11 @@ impl FxRampColor {
             ),
             _ => FxColors::mix(start, end, fraction),
         }
+    }
+}
+
+impl IFxCardCurve for FxRampColor {
+    fn card_words(&self) -> Vec<u32> {
+        self.ramp.card_words(|color| color)
     }
 }

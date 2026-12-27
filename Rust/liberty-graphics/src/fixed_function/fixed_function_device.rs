@@ -6,23 +6,19 @@ use std::rc::Rc;
 use bytemuck::Pod;
 use liberty_platform::{Log, LogSeverity, VertexFormat};
 
+use crate::copy_place::CopyValues;
 use crate::fixed_function::{
     BlendKey, DepthStencilKey, DrawConstants, FixedFunctionConstants, LightingConstants,
     PixelConstants, RasterizerKey, SamplerKey, TransformConstants,
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, next_resource_id};
+use crate::scene::{KeptDraw, ReplayKey, SceneLights, SunShadows, Surroundings};
 use crate::shaders::ShaderCode;
 use crate::{
-    BlendFactor, BlendOperation, CompareFunction, CullMode, FillMode, StencilOperation,
+    BlendFactor, BlendOperation, CompareFunction, CopyPlace, CullMode, FillMode, StencilOperation,
     TextureAddress, TextureFilter,
 };
-
-const DEFAULT_NORMAL_OFFSET: u64 = 0;
-const DEFAULT_DIFFUSE_OFFSET: u64 = 12;
-const DEFAULT_SPECULAR_OFFSET: u64 = 16;
-const DEFAULT_TEXTURE_OFFSET: u64 = 20;
-const DEFAULTS_SIZE: u64 = 36;
 
 const CONSTANT_SIZES: [u64; 4] = [
     size_of::<TransformConstants>() as u64,
@@ -41,6 +37,7 @@ pub(crate) struct PipelineKey {
     pub color_format: wgpu::TextureFormat,
     pub depth_format: wgpu::TextureFormat,
     pub samples: u32,
+    pub pixel_lighting: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,6 +47,8 @@ pub(crate) struct OutputStates {
     pub rasterizer: RasterizerKey,
     pub stencil_reference: u32,
     pub viewport: Viewport,
+    /** Whether the light is worked out for every pixel instead of every vertex. */
+    pub pixel_lighting: bool,
 }
 
 #[derive(Clone)]
@@ -61,9 +60,26 @@ pub(crate) struct BoundTexture {
 }
 
 pub(crate) struct VertexLayout {
-    stride: u64,
-    vertex: Vec<wgpu::VertexAttribute>,
+    pub stride: u64,
+    pub vertex: Vec<wgpu::VertexAttribute>,
     defaults: Vec<wgpu::VertexAttribute>,
+}
+
+impl VertexLayout {
+    fn buffers(&self) -> [Option<wgpu::VertexBufferLayout<'_>>; 2] {
+        [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: self.stride,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &self.vertex,
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: CopyValues::SIZE,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &self.defaults,
+            }),
+        ]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -91,17 +107,26 @@ pub(crate) type TextureGroupKey = (
     [u64; FixedFunctionConstants::STAGES],
 );
 
+pub(crate) struct SceneShading {
+    pub lights: SceneLights,
+    pub surroundings: Surroundings,
+    pub shadows: SunShadows,
+    module: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+}
+
 pub(crate) struct FixedFunctionDevice {
     context: Rc<GpuContext>,
     recorder: RecorderRef,
     module: wgpu::ShaderModule,
+    /** What lights every pixel, if the device can and the settings do not forbid it. */
+    pub scene: Option<SceneShading>,
     constants_layout: wgpu::BindGroupLayout,
     textures_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
-    defaults: wgpu::Buffer,
+    defaults: (u64, wgpu::Buffer),
     dummy_plane: wgpu::TextureView,
     dummy_cube: wgpu::TextureView,
-    color_format: wgpu::TextureFormat,
     depth_format: wgpu::TextureFormat,
     constant_alignment: u64,
     constant_data: [Vec<u8>; 4],
@@ -121,10 +146,13 @@ impl FixedFunctionDevice {
     pub fn new(device: &GraphicsDevice) -> Self {
         let context = device.context().clone();
         let gpu = &context.device;
-        let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("FixedFunction"),
-            source: wgpu::ShaderSource::Wgsl(ShaderCode::load("FixedFunction").into()),
-        });
+        let shader = |name| {
+            gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(ShaderCode::load(name).into()),
+            })
+        };
+        let module = shader("FixedFunction");
 
         let constant_entries: Vec<wgpu::BindGroupLayoutEntry> = (0..4)
             .map(|slot| wgpu::BindGroupLayoutEntry {
@@ -158,7 +186,7 @@ impl FixedFunctionDevice {
         }
         for stage in 0..FixedFunctionConstants::STAGES as u32 {
             texture_entries.push(wgpu::BindGroupLayoutEntry {
-                binding: stage + 8,
+                binding: stage + FixedFunctionConstants::STAGES as u32,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -170,7 +198,7 @@ impl FixedFunctionDevice {
         }
         for stage in 0..FixedFunctionConstants::STAGES as u32 {
             texture_entries.push(wgpu::BindGroupLayoutEntry {
-                binding: stage + 16,
+                binding: stage + 2 * FixedFunctionConstants::STAGES as u32,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
@@ -185,17 +213,44 @@ impl FixedFunctionDevice {
             bind_group_layouts: &[Some(&constants_layout), Some(&textures_layout)],
             immediate_size: 0,
         });
+        let scene = device
+            .lights_pixels()
+            .then(|| {
+                let surroundings = Surroundings::new(&context, &constants_layout, &textures_layout);
+                let shadows = SunShadows::new(&context);
+                let lights = SceneLights::new(&context, &surroundings, &shadows);
+                (surroundings, shadows, lights)
+            })
+            .map(|(surroundings, shadows, lights)| SceneShading {
+                module: shader(if SceneLights::reads_maps(&context) {
+                    "Scene"
+                } else {
+                    "SceneWithoutMaps"
+                }),
+                pipeline_layout: gpu.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("scene"),
+                    bind_group_layouts: &[
+                        Some(&constants_layout),
+                        Some(&textures_layout),
+                        Some(&lights.layout),
+                    ],
+                    immediate_size: 0,
+                }),
+                lights,
+                surroundings,
+                shadows,
+            });
 
-        let mut values = vec![0u8; DEFAULTS_SIZE as usize];
-        values[DEFAULT_DIFFUSE_OFFSET as usize..DEFAULT_DIFFUSE_OFFSET as usize + 4]
-            .copy_from_slice(&0xFFFFFFFFu32.to_le_bytes());
         let defaults = gpu.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vertex defaults"),
-            size: DEFAULTS_SIZE,
+            size: CopyValues::SIZE,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        context.queue.write_buffer(&defaults, 0, &values);
+        let values = CopyValues::new(&CopyPlace::default());
+        context
+            .queue
+            .write_buffer(&defaults, 0, bytemuck::bytes_of(&values));
 
         let dummy = |layers: u32, dimension: wgpu::TextureViewDimension| {
             let texture = gpu.create_texture(&wgpu::TextureDescriptor {
@@ -224,13 +279,13 @@ impl FixedFunctionDevice {
         FixedFunctionDevice {
             recorder: device.recorder().clone(),
             module,
+            scene,
             constants_layout,
             textures_layout,
             pipeline_layout,
-            defaults,
+            defaults: (next_resource_id(), defaults),
             dummy_plane,
             dummy_cube,
-            color_format: device.color_format(),
             depth_format: device.depth_format(),
             constant_alignment,
             constant_data: CONSTANT_SIZES.map(|size| vec![0u8; size as usize]),
@@ -362,7 +417,7 @@ impl FixedFunctionDevice {
             if has_normal {
                 offset
             } else {
-                DEFAULT_NORMAL_OFFSET
+                CopyValues::NORMAL
             },
         );
         offset += if has_normal { 12 } else { 0 };
@@ -379,7 +434,7 @@ impl FixedFunctionDevice {
             if has_diffuse {
                 offset
             } else {
-                DEFAULT_DIFFUSE_OFFSET
+                CopyValues::DIFFUSE
             },
         );
         offset += if has_diffuse { 4 } else { 0 };
@@ -391,7 +446,7 @@ impl FixedFunctionDevice {
             if has_specular {
                 offset
             } else {
-                DEFAULT_SPECULAR_OFFSET
+                CopyValues::SPECULAR
             },
         );
         offset += if has_specular { 4 } else { 0 };
@@ -407,10 +462,17 @@ impl FixedFunctionDevice {
                     4 + set as u32,
                     wgpu::VertexFormat::Float32x4,
                     false,
-                    DEFAULT_TEXTURE_OFFSET,
+                    CopyValues::TEXTURE,
                 );
             }
         }
+        add(
+            8,
+            wgpu::VertexFormat::Float32x4,
+            false,
+            CopyValues::POSITION_AND_SHOWN,
+        );
+        add(9, wgpu::VertexFormat::Float32x4, false, CopyValues::TURN);
 
         self.layouts.insert(
             format,
@@ -766,19 +828,25 @@ impl FixedFunctionDevice {
             clamp: 0.0,
         };
         self.layout(key.vertex_format);
-        let layout = &self.layouts[&key.vertex_format];
-        let buffers = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: layout.stride,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &layout.vertex,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: DEFAULTS_SIZE,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &layout.defaults,
-            }),
-        ];
+        let buffers = self.layouts[&key.vertex_format].buffers();
+        let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
+        let scene_constants = scene.map(|_| SceneLights::shader_constants(&self.context));
+        let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
+            Some(scene) => (
+                &scene.module,
+                &scene.pipeline_layout,
+                "scene_vertex_main",
+                "scene_pixel_main",
+                scene_constants.as_deref().unwrap_or_default(),
+            ),
+            None => (
+                &self.module,
+                &self.pipeline_layout,
+                "vertex_main",
+                "pixel_main",
+                [].as_slice(),
+            ),
+        };
         let strip = matches!(
             key.topology,
             wgpu::PrimitiveTopology::LineStrip | wgpu::PrimitiveTopology::TriangleStrip
@@ -788,17 +856,20 @@ impl FixedFunctionDevice {
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("fixed function"),
-                    layout: Some(&self.pipeline_layout),
+                    layout: Some(pipeline_layout),
                     vertex: wgpu::VertexState {
-                        module: &self.module,
-                        entry_point: Some("vertex_main"),
+                        module,
+                        entry_point: Some(vertex_entry),
                         compilation_options: Default::default(),
                         buffers: &buffers,
                     },
                     fragment: Some(wgpu::FragmentState {
-                        module: &self.module,
-                        entry_point: Some("pixel_main"),
-                        compilation_options: Default::default(),
+                        module,
+                        entry_point: Some(pixel_entry),
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants: pixel_constants,
+                            ..Default::default()
+                        },
                         targets: &[Some(wgpu::ColorTargetState {
                             format: key.color_format,
                             blend: blend.blend,
@@ -872,13 +943,13 @@ impl FixedFunctionDevice {
                 .filter(|texture| texture.cube)
                 .map_or(&self.dummy_cube, |texture| &texture.view);
             entries.push(wgpu::BindGroupEntry {
-                binding: stage as u32 + 8,
+                binding: (stage + FixedFunctionConstants::STAGES) as u32,
                 resource: wgpu::BindingResource::TextureView(cube),
             });
         }
         for (stage, (_, sampler)) in samplers.iter().enumerate() {
             entries.push(wgpu::BindGroupEntry {
-                binding: stage as u32 + 16,
+                binding: (stage + 2 * FixedFunctionConstants::STAGES) as u32,
                 resource: wgpu::BindingResource::Sampler(sampler),
             });
         }
@@ -911,6 +982,15 @@ impl FixedFunctionDevice {
         ))
     }
 
+    pub fn upload_copies(&mut self, places: &[CopyPlace]) -> (u64, wgpu::Buffer, u64) {
+        let values: Vec<CopyValues> = places.iter().map(CopyValues::new).collect();
+        self.recorder.borrow_mut().vertex_ring.upload(
+            &self.context.device,
+            bytemuck::cast_slice(&values),
+            4,
+        )
+    }
+
     pub fn upload_indices(&mut self, indices: &[u16]) -> Option<(u64, wgpu::Buffer, u64)> {
         let bytes: &[u8] = bytemuck::cast_slice(indices);
         Some(
@@ -930,17 +1010,38 @@ impl FixedFunctionDevice {
         texture_group: &TextureGroupKey,
         vertices: (u64, &wgpu::Buffer, u64),
         indices: Option<(u64, &wgpu::Buffer, u64)>,
-        call: DrawCall,
+        call: DrawCall<'_>,
     ) {
+        if self
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.surroundings.keeps())
+        {
+            self.keep_surroundings(
+                output,
+                vertex_format,
+                topology,
+                texture_group,
+                vertices,
+                indices,
+                call,
+            );
+            return;
+        }
+        let (color_format, samples) = {
+            let recorder = self.recorder.borrow();
+            (recorder.color_format(), recorder.samples())
+        };
         let key = PipelineKey {
             blend: output.blend,
             depth_stencil: output.depth_stencil,
             rasterizer: output.rasterizer,
             vertex_format,
             topology,
-            color_format: self.color_format,
+            color_format,
             depth_format: self.depth_format,
-            samples: self.recorder.borrow().samples(),
+            samples,
+            pixel_lighting: output.pixel_lighting,
         };
         let pipeline_id = self.pipeline(key);
         let (constants_id, constant_offsets) = self.constants_binding();
@@ -958,13 +1059,76 @@ impl FixedFunctionDevice {
             constants: (constants_id, constants),
             constant_offsets,
             textures: (*texture_id, textures),
+            lights: self
+                .scene
+                .as_ref()
+                .filter(|_| output.pixel_lighting)
+                .and_then(|scene| scene.lights.group()),
             vertices,
-            defaults: &self.defaults,
+            defaults: (self.defaults.0, &self.defaults.1, 0),
             indices,
             viewport: output.viewport,
             stencil_reference: output.stencil_reference,
         };
         self.recorder.borrow_mut().draw(&bindings, call);
+    }
+
+    /** Keeps a draw of the sky, to work out the light that comes from there. */
+    #[allow(clippy::too_many_arguments)]
+    fn keep_surroundings(
+        &mut self,
+        output: &OutputStates,
+        vertex_format: VertexFormat,
+        topology: wgpu::PrimitiveTopology,
+        texture_group: &TextureGroupKey,
+        vertices: (u64, &wgpu::Buffer, u64),
+        indices: Option<(u64, &wgpu::Buffer, u64)>,
+        call: DrawCall<'_>,
+    ) {
+        let (first, count, base_vertex) = match call {
+            DrawCall::Vertices { count } => (0, count, 0),
+            DrawCall::Indexed {
+                count,
+                first,
+                base_vertex,
+            } => (first, count, base_vertex),
+            DrawCall::IndexedParts(_) | DrawCall::Copies { .. } => return,
+        };
+        let key = ReplayKey {
+            vertex_format,
+            topology,
+            blend: self.blend(output.blend).blend,
+        };
+        let (_, constant_offsets) = self.constants_binding();
+        self.layout(vertex_format);
+        let (Some(scene), Some((_, _, constants)), Some((_, textures))) = (
+            &mut self.scene,
+            &self.constant_group,
+            self.texture_groups.get(texture_group),
+        ) else {
+            return;
+        };
+        let Some(pipelines) = scene.surroundings.pipelines() else {
+            return;
+        };
+        let pipeline = pipelines.get(
+            &self.context.device,
+            key,
+            &self.layouts[&vertex_format].buffers(),
+            Surroundings::FORMAT,
+        );
+        scene.surroundings.keep(KeptDraw {
+            pipeline,
+            constants: constants.clone(),
+            constant_offsets,
+            textures: textures.clone(),
+            vertices: (vertices.1.clone(), vertices.2),
+            defaults: self.defaults.1.clone(),
+            indices: indices.map(|(_, buffer, offset)| (buffer.clone(), offset)),
+            first,
+            count,
+            base_vertex,
+        });
     }
 
     pub fn dispose(&mut self) {

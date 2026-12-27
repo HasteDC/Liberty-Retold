@@ -118,6 +118,9 @@ impl EngineLightBase {
         }
         *active_lights.first.borrow_mut() = None;
         *active_lights.last.borrow_mut() = None;
+        RenderHost::pipeline()
+            .borrow_mut()
+            .select_listed_lights(None);
     }
     pub fn set_ambient(color: Rgb) {
         RenderHost::pipeline().borrow_mut().states().ambient = 0xFF000000u32
@@ -330,7 +333,8 @@ pub trait EngineLight: Any {
             self.set_active(lit);
         }
     }
-    fn get_color(&self, distance: f32, color: &mut Vec3) -> bool {
+    /** The color the light has at its position now. Returns whether it changes with time. */
+    fn get_source_color(&self, color: &mut Vec3) -> bool {
         let base = self.engine_light_base();
         let mut changed = false;
 
@@ -345,6 +349,11 @@ pub trait EngineLight: Any {
             color.z *= (f64::from(curve_color as u8) * (1.0 / 255.0)) as f32;
             changed = true;
         }
+        changed
+    }
+    fn get_color(&self, distance: f32, color: &mut Vec3) -> bool {
+        let base = self.engine_light_base();
+        let changed = self.get_source_color(color);
         let attenuation_curve = base.attenuation_curve.borrow().clone();
         if let Some(attenuation_curve) = attenuation_curve {
             let range = GraphRange::new(true, 0.0, base.light.get().range);

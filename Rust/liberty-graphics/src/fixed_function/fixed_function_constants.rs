@@ -5,7 +5,8 @@ pub(crate) struct FixedFunctionConstants;
 impl FixedFunctionConstants {
     pub const LIGHTS: usize = 8;
 
-    pub const STAGES: usize = 8;
+    /** Of the eight that Direct3D had, no material of the game uses more than two. */
+    pub const STAGES: usize = 4;
 
     pub const TRANSFORM_SLOT: usize = 0;
 

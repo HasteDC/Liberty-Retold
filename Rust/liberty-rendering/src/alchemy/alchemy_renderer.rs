@@ -11,12 +11,40 @@ use liberty_platform::Log;
 
 use super::{
     AlchemyOptions, BasicParticle, BeamParticle, DustParticle, EffectParticle, FLBeamAppearance,
-    FxBatchQueue, FxDrawBatch, FxEffectLibrary, FxNode, FxNodeKind, FxNodeLibrary, FxNodeRef,
-    FxPool, FxRuntime, MeshParticle, OrientedParticle, PerpParticle, RectParticle,
+    FxBatchQueue, FxBlendPair, FxCardDraws, FxCardPool, FxDrawBatch, FxEffectLibrary, FxNode,
+    FxNodeKind, FxNodeLibrary, FxNodeRef, FxPool, FxRuntime, MeshParticle, OrientedParticle,
+    PerpParticle, RectParticle,
 };
 use glam::Affine3;
 
 const QUEUE_COUNT: usize = 4;
+
+/** How many times more particles the graphics card has room for than the settings ask for. They were chosen for the
+processor, and in a battle of many ships run out in every frame, which ends effects early. */
+const CARD_POOL_GROWTH: u32 = 32;
+
+/** The pools whose particles the graphics card moves and draws. */
+pub(crate) struct CardPools {
+    pub basic: Rc<RefCell<FxCardPool>>,
+    pub rect: Rc<RefCell<FxCardPool>>,
+    pub perp: Rc<RefCell<FxCardPool>>,
+}
+
+impl CardPools {
+    fn new(options: &AlchemyOptions, pipeline: &RenderPipelineRef) -> Option<CardPools> {
+        let size = |pool: i32| pool.max(0) as u32 * CARD_POOL_GROWTH;
+        let sizes = [options.basic_pool, options.rect_pool, options.perp_pool].map(size);
+        if !pipeline.borrow_mut().create_particles(sizes.iter().sum()) {
+            return None;
+        }
+        let pool = |first, count| Rc::new(RefCell::new(FxCardPool::new(first, count)));
+        Some(CardPools {
+            basic: pool(0, sizes[0]),
+            rect: pool(sizes[0], sizes[1]),
+            perp: pool(sizes[0] + sizes[1], sizes[2]),
+        })
+    }
+}
 
 pub struct AlchemyRenderer {
     self_ref: Weak<AlchemyRenderer>,
@@ -46,6 +74,11 @@ pub struct AlchemyRenderer {
     pub(crate) oriented_batch: RefCell<FxDrawBatch>,
     pub(crate) dust_batch: RefCell<FxDrawBatch>,
     pub(crate) beam_batch: RefCell<FxDrawBatch>,
+    card_pools: Option<CardPools>,
+    card_used: Cell<bool>,
+    pub(crate) card_draws: RefCell<FxCardDraws>,
+    /** Room for a list of slots, kept to be used again. */
+    pub(crate) slots: RefCell<Vec<u32>>,
 }
 
 impl AlchemyRenderer {
@@ -137,8 +170,23 @@ impl AlchemyRenderer {
                 oriented_batch: batch(),
                 dust_batch: batch(),
                 beam_batch: batch(),
+                card_pools: CardPools::new(options, pipeline),
+                card_used: Cell::new(true),
+                card_draws: RefCell::new(FxCardDraws::default()),
+                slots: RefCell::new(Vec::new()),
             }
         })
+    }
+
+    /** The pools on the graphics card, if it moves and draws particles. */
+    pub(crate) fn card_pools(&self) -> Option<&CardPools> {
+        self.card_pools.as_ref().filter(|_| self.card_used.get())
+    }
+
+    /** Tests can keep the particles of effects made from now on with the processor, to compare them. */
+    #[cfg(feature = "testing")]
+    pub fn set_card_used(&self, value: bool) {
+        self.card_used.set(value);
     }
 
     pub fn nodes(&self) -> &Rc<FxNodeLibrary> {
@@ -384,6 +432,7 @@ impl AlchemyRenderer {
             return;
         }
         self.drawing.set(false);
+        self.card_draws.borrow_mut().draw(&self.pipeline);
         if self.batching.get() {
             self.flush_batches();
         }
@@ -416,6 +465,14 @@ impl AlchemyRenderer {
         pipeline.stage(1).color_operation = TextureOperation::Disable;
         pipeline.stage(1).alpha_operation = TextureOperation::Disable;
         pipeline.set_texture(1, &PipelineTexture::none());
+    }
+
+    /** Draws the sprites that wait, unless something with this blending can be drawn before them. */
+    pub(crate) fn draw_waiting_sprites(&self, blend: Option<FxBlendPair>) {
+        let mut draws = self.card_draws.borrow_mut();
+        if !draws.can_wait(blend) {
+            draws.draw(&self.pipeline);
+        }
     }
 
     pub(crate) fn add_to_batch(&self, queue: FxBatchQueue, appearance: FxNodeRef) {

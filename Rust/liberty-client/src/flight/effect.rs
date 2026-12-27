@@ -15,6 +15,7 @@ use liberty_game::common::BaseWatcher;
 use liberty_game::common::GameObjectSlotTrait;
 use liberty_game::common::SpaceObject;
 use liberty_game::common::Watcher;
+use liberty_rendering::alchemy::FxGlow;
 use std::any::Any;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -62,6 +63,8 @@ pub trait Effect: Any {
     fn update_visibility(&self, seconds: f32, camera: &Rc<dyn IRenderCamera>) -> bool;
     fn update(&self, seconds: f32, camera: &Rc<dyn IRenderCamera>) -> bool;
     fn draw(&self, camera: &Rc<dyn IRenderCamera>);
+    /** Adds the light it casts, where it is now. */
+    fn add_glows(&self, _glows: &mut Vec<FxGlow>) {}
     fn show(&self) {
         self.effect_base().shown_this_frame.set(true);
         self.add_to_kind_list();

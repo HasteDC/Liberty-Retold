@@ -47,6 +47,8 @@ mod meet_route;
 #[cfg(feature = "testing")]
 mod menu_route;
 #[cfg(feature = "testing")]
+mod menu_scenes_route;
+#[cfg(feature = "testing")]
 mod mission_accept_route;
 #[cfg(feature = "testing")]
 mod mission_battle_route;
@@ -79,6 +81,8 @@ mod pick_route;
 #[cfg(feature = "testing")]
 mod room_check;
 #[cfg(feature = "testing")]
+mod room_scenes_route;
+#[cfg(feature = "testing")]
 mod route_steps;
 #[cfg(feature = "testing")]
 mod session_leaks;
@@ -90,6 +94,8 @@ mod single_player_save_route;
 mod single_player_sessions_route;
 #[cfg(feature = "testing")]
 mod solar_fire_route;
+#[cfg(feature = "testing")]
+mod space_view_route;
 #[cfg(feature = "testing")]
 mod story_route;
 #[cfg(feature = "testing")]
@@ -164,6 +170,8 @@ pub use meet_route::*;
 #[cfg(feature = "testing")]
 pub use menu_route::*;
 #[cfg(feature = "testing")]
+pub use menu_scenes_route::*;
+#[cfg(feature = "testing")]
 pub use mission_accept_route::*;
 #[cfg(feature = "testing")]
 pub use mission_battle_route::*;
@@ -196,6 +204,8 @@ pub use pick_route::*;
 #[cfg(feature = "testing")]
 pub use room_check::*;
 #[cfg(feature = "testing")]
+pub use room_scenes_route::*;
+#[cfg(feature = "testing")]
 pub use route_steps::*;
 #[cfg(feature = "testing")]
 pub use session_leaks::*;
@@ -207,6 +217,8 @@ pub use single_player_save_route::*;
 pub use single_player_sessions_route::*;
 #[cfg(feature = "testing")]
 pub use solar_fire_route::*;
+#[cfg(feature = "testing")]
+pub use space_view_route::*;
 #[cfg(feature = "testing")]
 pub use story_route::*;
 #[cfg(feature = "testing")]

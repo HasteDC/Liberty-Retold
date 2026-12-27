@@ -1,12 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use liberty_graphics::ParticleForce;
 use liberty_graphics::textures::TextureFrame;
 
 use crate::PipelineExtensions;
 
 use super::{
-    FLBeamAppearance, FLDustAppearance, FxBasicAppearance, FxBatchQueue, FxBlendPair,
+    FLBeamAppearance, FLDustAppearance, FxBasicAppearance, FxBatchQueue, FxBlendPair, FxGlowSum,
     FxMeshAppearance, FxNode, FxNodeKind, FxNodeProperties, FxNodeRef, FxOrientedAppearance,
     FxParticle, FxParticleAppearance, FxParticleKind, FxParticleMotion, FxPerpAppearance,
     FxRectAppearance, FxSphere, FxTexturedProperties,
@@ -298,6 +299,35 @@ impl FxAppearance {
         }
     }
 
+    /** Adds the light of the sprites to a sum. */
+    pub fn add_glow(&self, node: &FxNode, sum: &mut FxGlowSum) {
+        match &self.kind {
+            FxAppearanceKind::Basic(appearance) => appearance.add_glow(node, sum),
+            FxAppearanceKind::Rect(appearance) => appearance.add_glow(node, sum),
+            FxAppearanceKind::Perp(appearance) => appearance.add_glow(node, sum),
+            _ => {}
+        }
+    }
+
+    /** What the fields do to the particles now, for the graphics card. */
+    pub fn forces(&self, node: &FxNode) -> Vec<ParticleForce> {
+        self.fields.borrow_mut().retain(|field| {
+            let attached = !field.is_detached();
+            if !attached {
+                field.release();
+            }
+            attached
+        });
+        let fields = self.fields.borrow();
+        fields
+            .iter()
+            .filter_map(|field| {
+                field.field().prepare(field, node);
+                field.field().force(field)
+            })
+            .collect()
+    }
+
     pub fn destroy_base(&self) {
         let fields = self.fields.borrow().clone();
         for field in fields.iter() {
@@ -354,7 +384,28 @@ impl FxAppearance {
         }
     }
 
+    /** The blending of what the processor makes the vertices of. */
+    fn processor_blend(&self, node: &FxNode) -> Option<FxBlendPair> {
+        match &self.kind {
+            FxAppearanceKind::FLBeam(appearance) => Some(appearance.blend(node)),
+            _ => None,
+        }
+    }
+
+    fn is_on_card(&self) -> bool {
+        match &self.kind {
+            FxAppearanceKind::Basic(appearance) => appearance.pooled.on_card().is_some(),
+            FxAppearanceKind::Rect(appearance) => appearance.pooled.on_card().is_some(),
+            FxAppearanceKind::Perp(appearance) => appearance.pooled.on_card().is_some(),
+            _ => false,
+        }
+    }
+
     pub fn draw(&self, node: &FxNode) {
+        if !self.is_on_card() && self.particle_count() != 0 {
+            node.renderer()
+                .draw_waiting_sprites(self.processor_blend(node));
+        }
         match &self.kind {
             FxAppearanceKind::Basic(appearance) => appearance.draw(node, self),
             FxAppearanceKind::Particle(_) => {}
@@ -416,6 +467,19 @@ impl FxAppearance {
             FxAppearanceKind::Oriented(appearance) => appearance.get_bounding_sphere(node),
             FxAppearanceKind::FLDust(appearance) => appearance.get_bounding_sphere(node),
             FxAppearanceKind::FLBeam(appearance) => appearance.get_bounding_sphere(node),
+        }
+    }
+
+    /** Another appearance has taken the slot of one of the particles on the graphics card. */
+    pub fn forget_card_particle(&self, slot: u32) {
+        let particles = match &self.kind {
+            FxAppearanceKind::Basic(appearance) => appearance.pooled.on_card(),
+            FxAppearanceKind::Rect(appearance) => appearance.pooled.on_card(),
+            FxAppearanceKind::Perp(appearance) => appearance.pooled.on_card(),
+            _ => None,
+        };
+        if let Some(particles) = particles {
+            particles.forget(slot);
         }
     }
 

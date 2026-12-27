@@ -82,7 +82,7 @@ use liberty_game::common::RenderDisplayList;
 use liberty_game::common::RenderDisplayListBase;
 use liberty_game::common::StringId;
 use liberty_game::common::Timing;
-use liberty_graphics::AntiAliasing;
+use liberty_graphics::{AntiAliasing, Lighting};
 use liberty_platform::FloatConversion;
 use liberty_platform::Keyboard;
 use liberty_platform::Log;
@@ -144,6 +144,7 @@ pub struct NeuroNetPreferences {
     pub chosen_is32_bit: Cell<bool>,
     pub chosen_window_mode: Cell<WindowMode>,
     pub chosen_anti_aliasing: Cell<AntiAliasing>,
+    pub chosen_lighting: Cell<Lighting>,
     pub interface_options: RefCell<Vec<Rc<PreferenceOption>>>,
     pub audio_options: RefCell<Vec<Rc<PreferenceOption>>>,
     pub video_options: RefCell<Vec<Rc<PreferenceOption>>>,
@@ -176,6 +177,7 @@ pub struct NeuroNetPreferences {
     pub display_is32_bit: Cell<bool>,
     pub display_window_mode: Cell<WindowMode>,
     pub display_anti_aliasing: Cell<AntiAliasing>,
+    pub display_lighting: Cell<Lighting>,
     pub mouse_sensitivity: RefCell<Option<Rc<PreferenceOption>>>,
     pub mouse_sensitivity_shown: Cell<i32>,
     pub confirm_seconds_left: Cell<f64>,
@@ -221,6 +223,9 @@ impl NeuroNetPreferences {
     pub const IDS_WINDOW_MODES: [StringId; 3] = [StringId(2461), StringId(2462), StringId(2463)];
     pub const IDS_OPTION_ANTI_ALIASING: StringId = StringId(2464);
     pub const IDS_OPTION_ANTI_ALIASING_TIP: StringId = StringId(2465);
+    pub const IDS_OPTION_LIGHTING: StringId = StringId(2490);
+    pub const IDS_OPTION_LIGHTING_TIP: StringId = StringId(2491);
+    pub const IDS_LIGHTING: [StringId; 2] = [StringId(2492), StringId(2493)];
     pub const IDS_OPTION_INTERFACE_WIDTH: StringId = StringId(2472);
     pub const IDS_OPTION_INTERFACE_WIDTH_TIP: StringId = StringId(2473);
     pub const IDS_OPTION_CONFINE_TARGET_MARKERS: StringId = StringId(2479);
@@ -249,10 +254,11 @@ impl NeuroNetPreferences {
     pub const PERF_OPTIONS_FILE: &str = "PerfOptions.ini";
     pub const OPTION_ROW_COUNT: i32 = 14;
     const REMOVED_OPTIONS: [StringId; 3] = [StringId(1671), StringId(1914), StringId(1915)];
-    const CHOICE_OPTIONS: [StringId; 4] = [
+    const CHOICE_OPTIONS: [StringId; 5] = [
         Self::IDS_OPTION_RESOLUTION,
         Self::IDS_OPTION_WINDOW_MODE,
         Self::IDS_OPTION_ANTI_ALIASING,
+        Self::IDS_OPTION_LIGHTING,
         Self::IDS_OPTION_PERFORMANCE_METRICS,
     ];
     pub const SCROLLED_ROW_SHIFT: f32 = -0.025;
@@ -304,6 +310,7 @@ impl NeuroNetPreferences {
             chosen_is32_bit: Cell::new(false),
             chosen_window_mode: Cell::new(WindowMode::default()),
             chosen_anti_aliasing: Cell::new(AntiAliasing::default()),
+            chosen_lighting: Cell::new(Lighting::default()),
             interface_options: RefCell::new(Vec::new()),
             audio_options: RefCell::new(Vec::new()),
             video_options: RefCell::new(Vec::new()),
@@ -336,6 +343,7 @@ impl NeuroNetPreferences {
             display_is32_bit: Cell::new(false),
             display_window_mode: Cell::new(WindowMode::default()),
             display_anti_aliasing: Cell::new(AntiAliasing::default()),
+            display_lighting: Cell::new(Lighting::default()),
             mouse_sensitivity: RefCell::new(None),
             mouse_sensitivity_shown: Cell::new(0),
             confirm_seconds_left: Cell::new(0.0),
@@ -511,6 +519,12 @@ impl NeuroNetPreferences {
                 Self::anti_aliasing_position(AntiAliasing::default()),
                 row,
             );
+            let row = Self::find_interface_row(&self.rc(), Self::IDS_OPTION_LIGHTING);
+            self.set_slider_option(
+                Self::IDS_OPTION_LIGHTING,
+                Self::lighting_position(Lighting::default()),
+                row,
+            );
         }
         self.update_changed(StringId::Invalid, -1.0);
     }
@@ -606,6 +620,7 @@ impl NeuroNetPreferences {
         self.display_window_mode.set(self.chosen_window_mode.get());
         self.display_anti_aliasing
             .set(self.chosen_anti_aliasing.get());
+        self.display_lighting.set(self.chosen_lighting.get());
     }
     fn revert_display(&self) {
         self.chosen_size.set(self.display_size.get());
@@ -613,12 +628,14 @@ impl NeuroNetPreferences {
         self.chosen_window_mode.set(self.display_window_mode.get());
         self.chosen_anti_aliasing
             .set(self.display_anti_aliasing.get());
+        self.chosen_lighting.set(self.display_lighting.get());
     }
     fn display_unchanged(&self) -> bool {
         self.chosen_size.get() == self.display_size.get()
             && self.chosen_is32_bit.get() == self.display_is32_bit.get()
             && self.chosen_window_mode.get() == self.display_window_mode.get()
             && self.chosen_anti_aliasing.get() == self.display_anti_aliasing.get()
+            && self.chosen_lighting.get() == self.display_lighting.get()
     }
     fn window_mode_position(mode: WindowMode) -> i32 {
         WindowMode::OFFERED
@@ -646,6 +663,23 @@ impl NeuroNetPreferences {
     fn anti_aliasing_name(anti_aliasing: AntiAliasing) -> String {
         ResourceStrings::load(Self::IDS_ANTI_ALIASING[anti_aliasing as usize], 64)
     }
+    fn offered_lighting() -> Vec<Lighting> {
+        let pipeline = RenderHost::pipeline();
+        let pipeline = pipeline.borrow();
+        Lighting::ALL
+            .into_iter()
+            .filter(|&lighting| pipeline.supports_lighting(lighting))
+            .collect()
+    }
+    fn lighting_position(lighting: Lighting) -> i32 {
+        Self::offered_lighting()
+            .iter()
+            .position(|&offered| offered == lighting)
+            .unwrap_or(0) as i32
+    }
+    fn lighting_name(lighting: Lighting) -> String {
+        ResourceStrings::load(Self::IDS_LIGHTING[lighting as usize], 64)
+    }
     fn performance_metrics_name(metrics: PerformanceMetrics) -> String {
         ResourceStrings::load(Self::IDS_PERFORMANCE_METRICS[metrics.index()], 64)
     }
@@ -656,11 +690,13 @@ impl NeuroNetPreferences {
         self.display_is32_bit.set(display.color_bpp.get() == 32);
         self.display_window_mode.set(display.window_mode.get());
         self.display_anti_aliasing.set(display.anti_aliasing.get());
+        self.display_lighting.set(display.lighting.get());
         self.set_resolution(
             self.chosen_size.get(),
             self.chosen_is32_bit.get(),
             self.chosen_window_mode.get(),
             self.chosen_anti_aliasing.get(),
+            self.chosen_lighting.get(),
         )
     }
     fn apply_shown_display(&self) -> bool {
@@ -669,6 +705,7 @@ impl NeuroNetPreferences {
             self.display_is32_bit.get(),
             self.display_window_mode.get(),
             self.display_anti_aliasing.get(),
+            self.display_lighting.get(),
         )
     }
     fn resolution_position(&self, size: (u32, u32), is32_bit: bool) -> Option<i32> {
@@ -1382,6 +1419,7 @@ impl NeuroNetPreferences {
         self.take_mouse_sensitivity();
         self.add_window_mode();
         self.add_anti_aliasing();
+        self.add_lighting();
         self.add_interface_bounds();
         self.move_difficulty();
         for (_, options) in pages {
@@ -1485,6 +1523,18 @@ impl NeuroNetPreferences {
             options.remove(row + gap);
         }
     }
+    fn add_lighting(&self) {
+        let lighting = PreferenceOption::new();
+        lighting.ids.set(Self::IDS_OPTION_LIGHTING);
+        lighting.tool_tip_ids.set(Self::IDS_OPTION_LIGHTING_TIP);
+        lighting.is_slider.set(true);
+        let mut options = self.interface_options.borrow_mut();
+        let row = options
+            .iter()
+            .position(|option| option.ids.get() == Self::IDS_OPTION_ANTI_ALIASING)
+            .map_or(options.len(), |row| row + 1);
+        options.insert(row, lighting);
+    }
     fn add_interface_bounds(&self) {
         let width = PreferenceOption::new();
         width.ids.set(Self::IDS_OPTION_INTERFACE_WIDTH);
@@ -1504,6 +1554,7 @@ impl NeuroNetPreferences {
             Self::IDS_OPTION_RESOLUTION,
             Self::IDS_OPTION_WINDOW_MODE,
             Self::IDS_OPTION_ANTI_ALIASING,
+            Self::IDS_OPTION_LIGHTING,
         ];
         let row = options
             .iter()
@@ -1822,6 +1873,15 @@ impl NeuroNetPreferences {
                         &Self::anti_aliasing_name(anti_aliasing),
                     );
                 }
+                Self::IDS_OPTION_LIGHTING => {
+                    let lighting = self.chosen_lighting.get();
+                    controls.show_choice(
+                        row,
+                        Self::offered_lighting().len(),
+                        Self::lighting_position(lighting),
+                        &Self::lighting_name(lighting),
+                    );
+                }
                 Self::IDS_OPTION_PERFORMANCE_METRICS => {
                     let metrics = PerformanceMetrics::current();
                     controls.show_choice(
@@ -1957,6 +2017,12 @@ impl NeuroNetPreferences {
                     self.show_chosen(row, value, &Self::anti_aliasing_name(anti_aliasing));
                 }
             }
+            Self::IDS_OPTION_LIGHTING => {
+                if let Some(&lighting) = Self::offered_lighting().get(value.max(0) as usize) {
+                    self.chosen_lighting.set(lighting);
+                    self.show_chosen(row, value, &Self::lighting_name(lighting));
+                }
+            }
             Self::IDS_OPTION_PERFORMANCE_METRICS => {
                 if let Some(&metrics) = PerformanceMetrics::ALL.get(value.max(0) as usize) {
                     set_option_value(
@@ -1992,10 +2058,12 @@ impl NeuroNetPreferences {
         is32_bit: bool,
         window_mode: WindowMode,
         anti_aliasing: AntiAliasing,
+        lighting: Lighting,
     ) -> bool {
         let mode = ClientConfig::current().display.as_ref().duplicate();
         mode.window_mode.set(window_mode);
         mode.anti_aliasing.set(anti_aliasing);
+        mode.lighting.set(lighting);
         mode.width.set(size.0);
         mode.height.set(size.1);
         mode.color_bpp.set(if is32_bit { 32 } else { 16 });
@@ -2140,22 +2208,12 @@ impl NeuroNetPreferences {
         }
     }
     pub fn find_resolutions(&self) {
-        let pipeline = RenderHost::pipeline();
-        let pipeline = pipeline.borrow();
-        let mut count = 0;
-        pipeline.get_display_mode_count(&mut count);
         let mut resolutions = Vec::new();
-        for mode_index in 0..count {
-            let mut display_mode = liberty_graphics::DisplayMode::default();
-            if !pipeline.get_display_mode(mode_index, &mut display_mode)
-                || display_mode.pixel_format.bits() != 32
-            {
-                continue;
-            }
+        for mode in RenderHost::pipeline().borrow().display_modes() {
             let resolution = PreferenceResolution {
-                width: display_mode.width,
-                height: display_mode.height,
-                bits_per_pixel: 32,
+                width: mode.width,
+                height: mode.height,
+                bits_per_pixel: mode.pixel_format.bits(),
             };
             if !resolutions.contains(&resolution) {
                 resolutions.push(resolution);
@@ -2587,6 +2645,9 @@ impl Window3D for NeuroNetPreferences {
             .set(ClientConfig::current().display.anti_aliasing.get());
         self.chosen_anti_aliasing
             .set(self.display_anti_aliasing.get());
+        self.display_lighting
+            .set(ClientConfig::current().display.lighting.get());
+        self.chosen_lighting.set(self.display_lighting.get());
         self.read_options(Self::OPTIONS_FILE);
         self.read_key_groups(Self::KEYS_FILE);
         self.first_shown_option.set(0);

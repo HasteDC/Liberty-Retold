@@ -333,6 +333,7 @@ impl GameCamera for FirstPersonCamera {
                     nebula.as_ref(),
                     immersion,
                     all_light_kinds,
+                    None,
                 );
             }
             RenderHost::pipeline()

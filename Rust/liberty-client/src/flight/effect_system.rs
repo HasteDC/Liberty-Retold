@@ -19,6 +19,7 @@ use liberty_game::common::CensusWriter;
 use liberty_game::common::UniqueCacheString;
 use liberty_graphics::CompareFunction;
 use liberty_graphics::ScopedState;
+use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::alchemy::IFxMeshFactory;
 use liberty_rendering::interop::RenderHost;
 use std::cell::Cell;
@@ -183,6 +184,20 @@ impl EffectSystem {
                 Self::unlist(&effect);
             }
         }
+    }
+    /** The glows of all effects, where they are now. */
+    pub fn glows() -> Vec<FxGlow> {
+        let mut glows = Vec::new();
+        for kind in EffectType::ALL {
+            let mut next = Self::list(kind).tail.borrow().clone();
+            while let Some(link) = next {
+                next = link.previous.borrow().clone();
+                if let Some(effect) = &*link.effect.borrow() {
+                    effect.add_glows(&mut glows);
+                }
+            }
+        }
+        glows
     }
     pub fn write_census(census: &Rc<CensusWriter>) {
         census.section(Some("client.effect_shape"));

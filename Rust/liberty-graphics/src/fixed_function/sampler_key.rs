@@ -17,6 +17,20 @@ pub(crate) struct SamplerKey {
 }
 
 impl SamplerKey {
+    /** Reads a smooth texture that has several sizes from so many places. */
+    pub fn finer(self, anisotropy: u32) -> Self {
+        let smooth =
+            self.min_filter == TextureFilter::Linear && self.mag_filter == TextureFilter::Linear;
+        if anisotropy < 2 || !smooth || self.mip_filter == TextureFilter::None {
+            return self;
+        }
+        Self {
+            min_filter: TextureFilter::Anisotropic,
+            max_anisotropy: anisotropy,
+            ..self
+        }
+    }
+
     fn parts(
         &self,
     ) -> (

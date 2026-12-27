@@ -19,7 +19,7 @@ mod tool {
         RenderPipelineRef,
     };
     use liberty_platform::{LightType, Log, LogSeverity};
-    use liberty_rendering::alchemy::{FxRandom, FxTransformSelector};
+    use liberty_rendering::alchemy::{FxRandom, FxSphere, FxTransformSelector};
     use liberty_rendering::characters::{DeformPartDescription, DeformPartMeshDescription};
     use liberty_rendering::interop::RenderHost;
     use liberty_rendering::materials::appearance::{AppearanceInstance, AppearanceMaterial};
@@ -650,6 +650,206 @@ mod tool {
         }
     }
 
+    /** Pictures of one effect at a few ages. `random` is what the next random number would be, which tells whether
+    two plays of an effect used as many. */
+    struct Played {
+        pictures: Vec<Vec<u8>>,
+        random: f32,
+        bounds: Option<FxSphere>,
+    }
+
+    const PLAYED_STEPS: i32 = 60;
+    const PICTURED_STEPS: [i32; 3] = [6, 24, 60];
+
+    /** Plays an effect that moves and turns, on the graphics card or not. The camera shows the given sphere. */
+    fn play(id: u32, on_card: bool, view: FxSphere) -> Option<Played> {
+        let alchemy = RenderHost::alchemy();
+        let pipeline = RenderHost::pipeline();
+        alchemy.set_card_used(on_card);
+        alchemy.set_batching(false);
+        FxRandom::reset();
+        let node = alchemy.create_node();
+        let Some(effect) = alchemy.runtime().effect_library().create(Some(&node), id) else {
+            node.release();
+            return None;
+        };
+        alchemy.add_node(Some(alchemy.root()), &node);
+        effect.set_parameter(0.4);
+        let distance = view.radius * 0.5 + 1.0;
+        let camera = Rc::new(Camera::new(
+            view.center + Vec3::new(0.3, 0.2, 1.0).normalize() * distance,
+            Mat3::from_euler(EulerRot::ZXY, 0.0, -0.19, 0.29),
+            60.0,
+            0.1,
+            distance * 20.0,
+        ));
+        let fx_camera: Rc<dyn IFxCamera> = camera.clone();
+        let mut played = Played {
+            pictures: Vec::new(),
+            random: 0.0,
+            bounds: None,
+        };
+        for step in 1..=PLAYED_STEPS {
+            let time = step as f32 / 30.0;
+            let place = Affine3::from_mat3_translation(
+                Mat3::from_euler(EulerRot::ZXY, 0.3 * time, 0.2, 0.5 * time),
+                Vec3::new(2.0, -1.0, 3.0) * time,
+            );
+            effect.set_transform(FxTransformSelector::World, &place);
+            effect.update_transforms();
+            effect.update(1.0 / 30.0);
+            if !PICTURED_STEPS.contains(&step) {
+                continue;
+            }
+            {
+                let mut pipeline = pipeline.borrow_mut();
+                pipeline.begin_scene();
+                pipeline.set_perspective(camera.fov, 1.0, camera.z_near, camera.z_far);
+                pipeline.clear(true, true, None);
+            }
+            if alchemy.begin() {
+                effect.draw(&fx_camera);
+                alchemy.end();
+            }
+            if let Some(bounds) = effect.get_bounds() {
+                played.bounds = Some(match played.bounds {
+                    Some(known) if known.radius >= bounds.radius => known,
+                    _ => bounds,
+                });
+            }
+            let mut pipeline = pipeline.borrow_mut();
+            pipeline.end_scene();
+            played
+                .pictures
+                .push(pipeline.read_frame().expect("the picture is read"));
+        }
+        played.random = FxRandom::next();
+        effect.remove_nodes();
+        effect.dispose();
+        alchemy.remove_node(&node);
+        node.release();
+        Some(played)
+    }
+
+    /** Compares every effect of the game when the processor and when the graphics card moves and draws its particles.
+    Effects with turbulence use random numbers of the card, so that only their brightness can be compared. */
+    fn effects(data: &str, dacom: &str, report: &str) {
+        Log::set_max_severity(LogSeverity::Error);
+        DataFolder::open(data);
+        assert!(ProfileFile::open_dacom(dacom), "dacom.ini opens");
+        let dacom_file = ProfileFile::dacom();
+        let pipeline = RenderPipeline::create(dacom_file.section("RenderPipeline"))
+            .expect("a graphics device");
+        let textures = TextureLibrary::new(
+            dacom_file.section("TextureLibrary"),
+            dacom_file.section("TextureFormatMaps"),
+            &pipeline,
+        );
+        RenderHost::start(&pipeline, &textures);
+        let requested = BuffersInfo {
+            width: SIZE as u32,
+            height: SIZE as u32,
+            color_depth: ColorDepth::Bits32,
+            depth_bits: 24,
+            stencil_bits: 8,
+            presentation_interval: 0,
+            buffer_count: 2,
+            flip: true,
+            ..Default::default()
+        };
+        assert!(
+            pipeline
+                .borrow_mut()
+                .create_buffers(0, &requested, &mut BuffersInfo::default()),
+            "the buffers are made"
+        );
+        pipeline.borrow_mut().set_clear_color(0xFF203050);
+
+        let root = DataFolder::root();
+        let alchemy = RenderHost::alchemy();
+        let library = alchemy.runtime().effect_library().clone();
+        let mut sets = Vec::new();
+        for pattern in ["*.txm", "*.ale"] {
+            let files = FileSystem::enumerate_files(&FileSystem::join(&root, "FX"), pattern, true)
+                .expect("the effects are listed");
+            for path in files {
+                let file = path[root.len() + 1..].replace('/', "\\");
+                let Some(archive) = DataFolder::open_archive(&file) else {
+                    continue;
+                };
+                if pattern == "*.txm" {
+                    sets.push(textures.borrow_mut().load_library(Some(&archive.root())));
+                } else {
+                    alchemy.nodes().read(Some(&archive.root()));
+                    library.read(Some(&archive.root()));
+                }
+            }
+        }
+
+        let ids: Vec<u32> = library.archetypes().keys().copied().collect();
+        let start = FxSphere::new(Vec3::ZERO, 20.0);
+        let mut lines = Vec::new();
+        let (mut exact, mut shown, mut same) = (0, 0, 0);
+        for &id in &ids {
+            let Some(first) = play(id, false, start) else {
+                continue;
+            };
+            let view = first.bounds.unwrap_or(start);
+            let view = FxSphere::new(view.center, view.radius.clamp(1.0, 5000.0));
+            let processor = play(id, false, view).expect("the effect is made again");
+            let card = play(id, true, view).expect("the effect is made again");
+            let comparable = processor.random == card.random;
+            let empty = |pictures: &[Vec<u8>]| {
+                pictures.iter().all(|picture| {
+                    picture
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|pixel| pixel == &picture[..4])
+                })
+            };
+            if empty(&processor.pictures) && empty(&card.pictures) {
+                continue;
+            }
+            shown += 1;
+            let mut worst = 0;
+            let mut over = 0;
+            let mut levels = [0u64; 2];
+            for (left, right) in processor.pictures.iter().zip(&card.pictures) {
+                for (a, b) in left.as_chunks::<4>().0.iter().zip(right.as_chunks::<4>().0) {
+                    let difference = (0..3).map(|at| a[at].abs_diff(b[at])).max().unwrap_or(0);
+                    worst = worst.max(difference);
+                    over += u32::from(difference > 8);
+                    levels[0] += a[..3].iter().map(|&value| value as u64).sum::<u64>();
+                    levels[1] += b[..3].iter().map(|&value| value as u64).sum::<u64>();
+                }
+            }
+            exact += i32::from(comparable);
+            same += i32::from(comparable && worst <= 2);
+            let samples = (SIZE * SIZE * 3 * PICTURED_STEPS.len() as i32) as f64;
+            lines.push(format!(
+                "{} {} worst {worst:3} over 8: {:.3}% level {:.2} {:.2} radius {:.0}",
+                if comparable { "exact " } else { "random" },
+                library.archetypes()[&id].name(),
+                over as f64 * 300.0 / samples,
+                levels[0] as f64 / samples,
+                levels[1] as f64 / samples,
+                view.radius,
+            ));
+        }
+        println!(
+            "{} effects, {shown} show something; {exact} can be compared pixel by pixel, {same} of them are the same",
+            ids.len()
+        );
+        lines.push(String::new());
+        FileSystem::write_all_bytes(report, lines.join("\n").as_bytes())
+            .expect("the report is written");
+        for set in sets.into_iter().rev() {
+            set.dispose();
+        }
+        pipeline.borrow_mut().dispose();
+    }
+
     fn fnv(bytes: &[u8]) -> u64 {
         let mut hash = 0xCBF29CE484222325u64;
         for &byte in bytes {
@@ -1111,7 +1311,11 @@ mod tool {
             Some("compare") if arguments.len() == 5 => {
                 compare(&arguments[2], &arguments[3], &arguments[4])
             }
+            Some("effects") if arguments.len() == 5 => {
+                effects(&arguments[2], &arguments[3], &arguments[4])
+            }
             _ => {
+                println!("liberty-rendering-scenes effects <data> <dacom.ini> <report>");
                 println!("liberty-rendering-scenes scenes <data> <dacom.ini> <output>");
                 println!("liberty-rendering-scenes compare <first> <second> <report>");
             }

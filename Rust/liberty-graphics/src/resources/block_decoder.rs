@@ -30,6 +30,17 @@ impl BlockDecoder {
         }
     }
 
+    /** Whether a pixel is transparent in blocks of DXT1. Hardly any of its textures have such, though all of them could. */
+    pub fn has_holes(blocks: &[u8]) -> bool {
+        blocks.as_chunks::<8>().0.iter().any(|block| {
+            let color0 = u16::from_le_bytes([block[0], block[1]]);
+            let color1 = u16::from_le_bytes([block[2], block[3]]);
+            let indices = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
+            // Both bits of an index are set for the transparent colour, which is there if the first one is not above the other.
+            color0 <= color1 && indices & indices >> 1 & 0x5555_5555 != 0
+        })
+    }
+
     fn decode_block(
         format: PixelFormat,
         block: &[u8],
@@ -118,5 +129,39 @@ impl BlockDecoder {
             shift += 8;
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BlockDecoder;
+    use crate::PixelFormat;
+
+    #[test]
+    fn holes_are_what_is_decoded_as_transparent() {
+        for colors in [[0u16, 0], [5, 9], [9, 5], [0xFFFF, 0xFFFF]] {
+            for indices in [
+                0u32,
+                0x5555_5555,
+                0xAAAA_AAAA,
+                0x2000_0000,
+                0xC000_0000,
+                3,
+                0x0006_0000,
+            ] {
+                let mut block = [0u8; 8];
+                block[..2].copy_from_slice(&colors[0].to_le_bytes());
+                block[2..4].copy_from_slice(&colors[1].to_le_bytes());
+                block[4..].copy_from_slice(&indices.to_le_bytes());
+                let mut pixels = [0u8; 64];
+                BlockDecoder::decode(PixelFormat::Dxt1, &block, 4, 4, &mut pixels);
+                let transparent = pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] == 0);
+                assert_eq!(
+                    BlockDecoder::has_holes(&block),
+                    transparent,
+                    "{colors:?} {indices:x}"
+                );
+            }
+        }
     }
 }

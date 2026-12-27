@@ -3,6 +3,8 @@ use crate::ConfigOption;
 use crate::common::EffectArchetype;
 use crate::common::EffectLods;
 use crate::common::FrameTiming;
+use crate::common::GlowLights;
+use crate::common::ListedLights;
 use crate::common::Required;
 use crate::flight::CameraNebula;
 use crate::flight::Effect;
@@ -26,6 +28,7 @@ use liberty_engine::cameras::IRenderCamera;
 use liberty_game::common::EquippedObjectBase;
 use liberty_platform::Log;
 use liberty_rendering::alchemy::FxEffect;
+use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::alchemy::FxNode;
 use liberty_rendering::alchemy::FxTransformSelector;
 use liberty_rendering::interop::RenderHost;
@@ -47,6 +50,10 @@ pub struct ParticleEffectBase {
     pub owns_look: Cell<bool>,
     pub started: Cell<bool>,
     pub lod: Cell<f32>,
+    /** The light it casts, in its own space. */
+    pub glow: Cell<Option<FxGlow>>,
+    /** Whether the game gave it a light of its own. */
+    pub has_light: Cell<bool>,
 }
 
 impl ParticleEffectBase {
@@ -63,6 +70,8 @@ impl ParticleEffectBase {
             owns_look: Cell::new(false),
             started: Cell::new(false),
             lod: Cell::new(1.0),
+            glow: Cell::new(None),
+            has_light: Cell::new(false),
         }
     }
     pub fn new_rc(kind: EffectType) -> Rc<Self> {
@@ -199,6 +208,7 @@ pub fn particle_effect_start_effect<This: ParticleEffect + ?Sized>(
     }
 
     effect_start_effect(this, Some(archetype));
+    base.has_light.set(archetype.light_radius.get() > 0.0);
     let Some(effect_type) = EffectTypes::get(base.base.kind.get()) else {
         Log::warning(&format!(
             "no type info specified for {}",
@@ -388,8 +398,27 @@ pub fn particle_effect_update<This: ParticleEffect + ?Sized>(
         alchemy_effect.set_transform(FxTransformSelector::World, &world);
         alchemy_effect.update_transforms();
         alchemy_effect.update(seconds);
+        if !base.has_light.get() && ListedLights::are_used() {
+            let to_effect = world.inverse();
+            let glow = alchemy_effect.glow().map(|glow| FxGlow {
+                position: to_effect.transform_point3(glow.position),
+                ..glow
+            });
+            base.glow
+                .set(GlowLights::settled(base.glow.get(), glow, seconds));
+        }
     }
     true
+}
+
+/** The light the effect casts, where it is now. */
+pub fn particle_effect_glow<This: ParticleEffect + ?Sized>(this: &This) -> Option<FxGlow> {
+    let glow = this.particle_effect_base().glow.get()?;
+    let world = this.get_world_transform();
+    Some(FxGlow {
+        position: world.transform_point3(glow.position),
+        ..glow
+    })
 }
 
 pub fn particle_effect_draw<This: ParticleEffect + ?Sized>(
@@ -447,6 +476,9 @@ impl Effect for ParticleEffectBase {
     }
     fn draw(&self, camera: &Rc<dyn IRenderCamera>) {
         particle_effect_draw(self, camera)
+    }
+    fn add_glows(&self, glows: &mut Vec<FxGlow>) {
+        glows.extend(particle_effect_glow(self));
     }
     fn delete(&self) {
         particle_effect_delete(self)

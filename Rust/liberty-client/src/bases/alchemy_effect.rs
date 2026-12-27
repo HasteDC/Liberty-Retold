@@ -1,12 +1,16 @@
 use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::common::EngineCameraBase;
+use crate::common::FrameTiming;
+use crate::common::GlowLights;
 use crate::common::VisualEffectArchetype;
 use liberty_engine::cameras::IFxCamera;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_platform::Log;
 use liberty_rendering::alchemy::FxEffect;
+use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::interop::RenderHost;
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::rc::Weak;
@@ -15,6 +19,8 @@ pub struct AlchemyEffect {
     pub this: Weak<Self>,
     pub effect: RefCell<Option<Rc<FxEffect>>>,
     pub archetype: RefCell<Option<Rc<VisualEffectArchetype>>>,
+    /** The light it casts. */
+    glow: Cell<Option<FxGlow>>,
 }
 
 impl AlchemyEffect {
@@ -23,6 +29,7 @@ impl AlchemyEffect {
             this: this.clone(),
             effect: RefCell::new(None),
             archetype: RefCell::new(None),
+            glow: Cell::new(None),
         })
     }
     pub fn rc(&self) -> Rc<Self> {
@@ -81,9 +88,16 @@ impl AlchemyEffect {
     }
     pub fn draw(&self, camera: &Rc<dyn IRenderCamera>) {
         let effect = self.effect.borrow().clone();
+        let shown = ClientConfig::is_option_on(ConfigOption::Effects)
+            && ClientConfig::is_option_on(ConfigOption::Particles);
+        if let Some(effect) = effect.as_ref().filter(|_| shown) {
+            let seconds = FrameTiming::get_delta() as f32;
+            let glow = GlowLights::settled(self.glow.get(), effect.glow(), seconds);
+            self.glow.set(glow);
+            GlowLights::remember(glow);
+        }
         if let Some(effect) = effect
-            && ClientConfig::is_option_on(ConfigOption::Effects)
-            && ClientConfig::is_option_on(ConfigOption::Particles)
+            && shown
             && let Some(bounds) = effect.get_bounds()
             && EngineCameraBase::is_sphere_visible(Some(camera), bounds.center, bounds.radius)
         {

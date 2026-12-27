@@ -791,6 +791,7 @@ impl RoomObject {
                 self.active_light_count.get(),
                 instance.as_ref(),
                 object.support_object_base().light_group.get(),
+                object.surface(),
                 camera.as_ref(),
             );
         } else {
@@ -896,6 +897,10 @@ impl RoomObject {
         OpenGl::set_camera(Some(&camera));
         Self::set_default_states();
         self.setup_lights();
+        SceneLight::list_lights(
+            &self.active_lights.borrow()[..self.active_light_count.get() as usize],
+            &camera,
+        );
         ThornScene::apply_fog();
 
         let room = self.rc();

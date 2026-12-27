@@ -6,6 +6,7 @@ use crate::flight::ParticleEffect;
 use crate::flight::ParticleEffectBase;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
+use liberty_rendering::alchemy::FxGlow;
 use std::rc::Rc;
 use std::rc::Weak;
 
@@ -50,6 +51,9 @@ impl Effect for JumpParticles {
     }
     fn draw(&self, camera: &Rc<dyn IRenderCamera>) {
         crate::flight::particle_effect_draw(self, camera)
+    }
+    fn add_glows(&self, glows: &mut Vec<FxGlow>) {
+        glows.extend(crate::flight::particle_effect_glow(self));
     }
     fn delete(&self) {
         crate::flight::particle_effect_delete(self)
