@@ -171,7 +171,8 @@ pub(crate) struct DrawBindings<'a> {
     pub textures: (u64, &'a wgpu::BindGroup),
     pub lights: Option<(u64, &'a wgpu::BindGroup)>,
     pub vertices: (u64, &'a wgpu::Buffer, u64),
-    pub defaults: &'a wgpu::Buffer,
+    /** The values that vertices do not have themselves, and the place of a single copy. */
+    pub defaults: (u64, &'a wgpu::Buffer, u64),
     pub indices: Option<(u64, &'a wgpu::Buffer, u64)>,
     pub viewport: Viewport,
     pub stencil_reference: u32,
@@ -189,6 +190,14 @@ pub(crate) enum DrawCall<'a> {
     },
     /** Several draws from the first index on, each with its number of indices and its first vertex. */
     IndexedParts(&'a [(u32, i32)]),
+    /** The same draw for many copies, whose values are in this buffer instead of the defaults. */
+    Copies {
+        count: u32,
+        first: u32,
+        base_vertex: i32,
+        values: (u64, &'a wgpu::Buffer, u64),
+        copies: u32,
+    },
 }
 
 #[derive(Default)]
@@ -198,7 +207,7 @@ struct PassBindings {
     textures: Option<u64>,
     lights: Option<u64>,
     vertices: Option<(u64, u64)>,
-    defaults: bool,
+    defaults: Option<(u64, u64)>,
     indices: Option<(u64, u64)>,
     viewport: Option<[u32; 6]>,
     stencil: Option<u32>,
@@ -440,9 +449,13 @@ impl Recorder {
             pass.set_vertex_buffer(0, bindings.vertices.1.slice(bindings.vertices.2..));
             bound.vertices = Some((bindings.vertices.0, bindings.vertices.2));
         }
-        if !bound.defaults {
-            pass.set_vertex_buffer(1, bindings.defaults.slice(..));
-            bound.defaults = true;
+        let (id, buffer, offset) = match call {
+            DrawCall::Copies { values, .. } => values,
+            _ => bindings.defaults,
+        };
+        if bound.defaults != Some((id, offset)) {
+            pass.set_vertex_buffer(1, buffer.slice(offset..));
+            bound.defaults = Some((id, offset));
         }
         if let Some((id, buffer, offset)) = bindings.indices
             && bound.indices != Some((id, offset))
@@ -471,6 +484,13 @@ impl Recorder {
                     pass.draw_indexed(0..count, base_vertex, 0..1);
                 }
             }
+            DrawCall::Copies {
+                count,
+                first,
+                base_vertex,
+                copies,
+                ..
+            } => pass.draw_indexed(first..first + count, base_vertex, 0..copies),
         }
         self.bound = bound;
     }

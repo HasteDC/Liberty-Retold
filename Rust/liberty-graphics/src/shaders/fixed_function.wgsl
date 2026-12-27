@@ -203,6 +203,9 @@ struct VertexInput {
     @location(9) texture5: vec4<f32>,
     @location(10) texture6: vec4<f32>,
     @location(11) texture7: vec4<f32>,
+    // Where this copy goes, and how much of it shows.
+    @location(12) place: vec4<f32>,
+    @location(13) turn: vec4<f32>,
 };
 
 struct PixelInput {
@@ -308,6 +311,16 @@ fn vertex_main(input: VertexInput) -> PixelInput {
     return transformed_vertex(input, true);
 }
 
+// Turns by a quaternion.
+fn turned(turn: vec4<f32>, direction: vec3<f32>) -> vec3<f32> {
+    let across = cross(turn.xyz, direction) * 2.0;
+    return direction + turn.w * across + cross(turn.xyz, across);
+}
+
+fn placed(input: VertexInput) -> vec3<f32> {
+    return turned(input.turn, input.position.xyz) + input.place.xyz;
+}
+
 // Keeps the colours of the vertex when it is not to be lit here.
 fn transformed_vertex(input: VertexInput, light_vertex: bool) -> PixelInput {
     var output: PixelInput;
@@ -339,9 +352,9 @@ fn transformed_vertex(input: VertexInput, light_vertex: bool) -> PixelInput {
         return output;
     }
 
-    position = (transforms.world.world_view * vec4<f32>(input.position.xyz, 1.0)).xyz;
+    position = (transforms.world.world_view * vec4<f32>(placed(input), 1.0)).xyz;
     let normal_matrix = mat3x3<f32>(transforms.world.normal[0].xyz, transforms.world.normal[1].xyz, transforms.world.normal[2].xyz);
-    normal = normal_matrix * input.normal;
+    normal = normal_matrix * turned(input.turn, input.normal);
     if ((lighting.lighting_flags & LIGHTING_NORMALIZE_NORMALS) != 0u && dot(normal, normal) > 0.0) {
         normal = normalize(normal);
     }
@@ -403,6 +416,9 @@ fn transformed_vertex(input: VertexInput, light_vertex: bool) -> PixelInput {
             saturate3(source_emissive.rgb + source_ambient.rgb * (lighting.global_ambient.rgb + ambient_sum) + source_diffuse.rgb * diffuse_sum),
             saturate1(source_diffuse.a));
         specular = vec4<f32>(saturate3(source_specular.rgb * specular_sum), saturate1(source_specular.a));
+    }
+    if (light_vertex) {
+        diffuse.a *= input.place.w;
     }
     output.diffuse = diffuse;
     output.specular = specular;

@@ -19,10 +19,10 @@ use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
 use crate::scene::{PartShape, ShadowPart, ShadowReach};
 use crate::text_painter::TextPainter;
 use crate::{
-    AntiAliasing, BuffersInfo, ColorDepth, DeviceAbilities, DisplayMode, LightSelection, Lighting,
-    ListedLight, Material, ParticleForce, ParticleSprites, ParticleStart, PipelineIndexBuffer,
-    PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat, PixelRectangle,
-    RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
+    AntiAliasing, BuffersInfo, ColorDepth, CopyPlace, DeviceAbilities, DisplayMode, LightSelection,
+    Lighting, ListedLight, Material, ParticleForce, ParticleSprites, ParticleStart,
+    PipelineIndexBuffer, PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat,
+    PixelRectangle, RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
 };
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
@@ -412,10 +412,53 @@ impl RenderPipeline {
         indices: &[u16],
         index_count: u32,
     ) -> bool {
+        self.draw_vertex_buffer(
+            r#type,
+            vertex_buffer,
+            base_vertex,
+            vertex_count,
+            indices,
+            index_count,
+            None,
+        )
+    }
+
+    /** Draws the same once for each place, with the states, the material and the transform that are set. */
+    pub fn draw_copies(
+        &mut self,
+        r#type: PrimitiveType,
+        vertex_buffer: &PipelineVertexBuffer,
+        vertex_count: u32,
+        indices: &[u16],
+        places: &[CopyPlace],
+    ) -> bool {
+        self.draw_vertex_buffer(
+            r#type,
+            vertex_buffer,
+            0,
+            vertex_count,
+            indices,
+            indices.len() as u32,
+            Some(places),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_vertex_buffer(
+        &mut self,
+        r#type: PrimitiveType,
+        vertex_buffer: &PipelineVertexBuffer,
+        base_vertex: u32,
+        vertex_count: u32,
+        indices: &[u16],
+        index_count: u32,
+        places: Option<&[CopyPlace]>,
+    ) -> bool {
         if *vertex_buffer == PipelineVertexBuffer::none()
             || vertex_count == 0
             || indices.is_empty()
             || index_count == 0
+            || places.is_some_and(<[CopyPlace]>::is_empty)
         {
             return false;
         }
@@ -446,6 +489,14 @@ impl RenderPipeline {
             &PipelineIndexBuffer::none(),
             base_vertex,
         );
+        let count = Self::element_count(r#type, primitives);
+        let base_vertex = base_vertex as i32;
+        let copies = places.map(|places| {
+            (
+                self.state.functions().upload_copies(places),
+                places.len() as u32,
+            )
+        });
         let submission = self.submission();
         let resource = vertex_buffer.resource();
         let buffer = resource.as_ref().expect("the vertex buffer is bound");
@@ -456,10 +507,19 @@ impl RenderPipeline {
             topology,
             (buffer.id(), buffer.buffer(), 0),
             Some((index_id, &index_buffer, 0)),
-            DrawCall::Indexed {
-                count: Self::element_count(r#type, primitives),
-                first: start_index,
-                base_vertex: base_vertex as i32,
+            match &copies {
+                Some(((id, values, offset), copies)) => DrawCall::Copies {
+                    count,
+                    first: start_index,
+                    base_vertex,
+                    values: (*id, values, *offset),
+                    copies: *copies,
+                },
+                None => DrawCall::Indexed {
+                    count,
+                    first: start_index,
+                    base_vertex,
+                },
             },
         );
         true

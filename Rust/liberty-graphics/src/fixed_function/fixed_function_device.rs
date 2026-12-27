@@ -6,6 +6,7 @@ use std::rc::Rc;
 use bytemuck::Pod;
 use liberty_platform::{Log, LogSeverity, VertexFormat};
 
+use crate::copy_place::CopyValues;
 use crate::fixed_function::{
     BlendKey, DepthStencilKey, DrawConstants, FixedFunctionConstants, LightingConstants,
     PixelConstants, RasterizerKey, SamplerKey, TransformConstants,
@@ -15,15 +16,9 @@ use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, 
 use crate::scene::{KeptDraw, ReplayKey, SceneLights, SunShadows, Surroundings};
 use crate::shaders::ShaderCode;
 use crate::{
-    BlendFactor, BlendOperation, CompareFunction, CullMode, FillMode, StencilOperation,
+    BlendFactor, BlendOperation, CompareFunction, CopyPlace, CullMode, FillMode, StencilOperation,
     TextureAddress, TextureFilter,
 };
-
-const DEFAULT_NORMAL_OFFSET: u64 = 0;
-const DEFAULT_DIFFUSE_OFFSET: u64 = 12;
-const DEFAULT_SPECULAR_OFFSET: u64 = 16;
-const DEFAULT_TEXTURE_OFFSET: u64 = 20;
-const DEFAULTS_SIZE: u64 = 36;
 
 const CONSTANT_SIZES: [u64; 4] = [
     size_of::<TransformConstants>() as u64,
@@ -79,7 +74,7 @@ impl VertexLayout {
                 attributes: &self.vertex,
             }),
             Some(wgpu::VertexBufferLayout {
-                array_stride: DEFAULTS_SIZE,
+                array_stride: CopyValues::SIZE,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &self.defaults,
             }),
@@ -129,7 +124,7 @@ pub(crate) struct FixedFunctionDevice {
     constants_layout: wgpu::BindGroupLayout,
     textures_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
-    defaults: wgpu::Buffer,
+    defaults: (u64, wgpu::Buffer),
     dummy_plane: wgpu::TextureView,
     dummy_cube: wgpu::TextureView,
     depth_format: wgpu::TextureFormat,
@@ -246,16 +241,16 @@ impl FixedFunctionDevice {
                 shadows,
             });
 
-        let mut values = vec![0u8; DEFAULTS_SIZE as usize];
-        values[DEFAULT_DIFFUSE_OFFSET as usize..DEFAULT_DIFFUSE_OFFSET as usize + 4]
-            .copy_from_slice(&0xFFFFFFFFu32.to_le_bytes());
         let defaults = gpu.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vertex defaults"),
-            size: DEFAULTS_SIZE,
+            size: CopyValues::SIZE,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        context.queue.write_buffer(&defaults, 0, &values);
+        let values = CopyValues::new(&CopyPlace::default());
+        context
+            .queue
+            .write_buffer(&defaults, 0, bytemuck::bytes_of(&values));
 
         let dummy = |layers: u32, dimension: wgpu::TextureViewDimension| {
             let texture = gpu.create_texture(&wgpu::TextureDescriptor {
@@ -288,7 +283,7 @@ impl FixedFunctionDevice {
             constants_layout,
             textures_layout,
             pipeline_layout,
-            defaults,
+            defaults: (next_resource_id(), defaults),
             dummy_plane,
             dummy_cube,
             depth_format: device.depth_format(),
@@ -422,7 +417,7 @@ impl FixedFunctionDevice {
             if has_normal {
                 offset
             } else {
-                DEFAULT_NORMAL_OFFSET
+                CopyValues::NORMAL
             },
         );
         offset += if has_normal { 12 } else { 0 };
@@ -439,7 +434,7 @@ impl FixedFunctionDevice {
             if has_diffuse {
                 offset
             } else {
-                DEFAULT_DIFFUSE_OFFSET
+                CopyValues::DIFFUSE
             },
         );
         offset += if has_diffuse { 4 } else { 0 };
@@ -451,7 +446,7 @@ impl FixedFunctionDevice {
             if has_specular {
                 offset
             } else {
-                DEFAULT_SPECULAR_OFFSET
+                CopyValues::SPECULAR
             },
         );
         offset += if has_specular { 4 } else { 0 };
@@ -467,10 +462,17 @@ impl FixedFunctionDevice {
                     4 + set as u32,
                     wgpu::VertexFormat::Float32x4,
                     false,
-                    DEFAULT_TEXTURE_OFFSET,
+                    CopyValues::TEXTURE,
                 );
             }
         }
+        add(
+            12,
+            wgpu::VertexFormat::Float32x4,
+            false,
+            CopyValues::POSITION_AND_SHOWN,
+        );
+        add(13, wgpu::VertexFormat::Float32x4, false, CopyValues::TURN);
 
         self.layouts.insert(
             format,
@@ -980,6 +982,15 @@ impl FixedFunctionDevice {
         ))
     }
 
+    pub fn upload_copies(&mut self, places: &[CopyPlace]) -> (u64, wgpu::Buffer, u64) {
+        let values: Vec<CopyValues> = places.iter().map(CopyValues::new).collect();
+        self.recorder.borrow_mut().vertex_ring.upload(
+            &self.context.device,
+            bytemuck::cast_slice(&values),
+            4,
+        )
+    }
+
     pub fn upload_indices(&mut self, indices: &[u16]) -> Option<(u64, wgpu::Buffer, u64)> {
         let bytes: &[u8] = bytemuck::cast_slice(indices);
         Some(
@@ -1054,7 +1065,7 @@ impl FixedFunctionDevice {
                 .filter(|_| output.pixel_lighting)
                 .and_then(|scene| scene.lights.group()),
             vertices,
-            defaults: &self.defaults,
+            defaults: (self.defaults.0, &self.defaults.1, 0),
             indices,
             viewport: output.viewport,
             stencil_reference: output.stencil_reference,
@@ -1081,7 +1092,7 @@ impl FixedFunctionDevice {
                 first,
                 base_vertex,
             } => (first, count, base_vertex),
-            DrawCall::IndexedParts(_) => return,
+            DrawCall::IndexedParts(_) | DrawCall::Copies { .. } => return,
         };
         let key = ReplayKey {
             vertex_format,
@@ -1112,7 +1123,7 @@ impl FixedFunctionDevice {
             constant_offsets,
             textures: textures.clone(),
             vertices: (vertices.1.clone(), vertices.2),
-            defaults: self.defaults.clone(),
+            defaults: self.defaults.1.clone(),
             indices: indices.map(|(_, buffer, offset)| (buffer.clone(), offset)),
             first,
             count,

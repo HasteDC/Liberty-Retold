@@ -17,7 +17,7 @@ struct SceneVertex {
     @location(10) fog: vec2<f32>,
     @location(11) view_position: vec3<f32>,
     @location(12) normal: vec4<f32>,
-    @location(13) model_position: vec3<f32>,
+    @location(13) model_position: vec4<f32>,
 };
 
 struct Surface {
@@ -26,7 +26,8 @@ struct Surface {
     // The direction, and the length the normal had at the vertices: a scaled object is lit by both.
     @location(12) normal: vec4<f32>,
     // In the space of the model, in metres.
-    @location(13) model_position: vec3<f32>,
+    // In the space of the model, and how much of the copy shows.
+    @location(13) model_position: vec4<f32>,
 };
 
 // What the lights add up to at a point.
@@ -144,9 +145,9 @@ const BRIGHTEST: f32 = 64.0;
 @vertex
 fn scene_vertex_main(input: VertexInput) -> SceneVertex {
     let vertex = transformed_vertex(input, false);
-    let position = (transforms.world.world_view * vec4<f32>(input.position.xyz, 1.0)).xyz;
+    let position = (transforms.world.world_view * vec4<f32>(placed(input), 1.0)).xyz;
     let normal_matrix = mat3x3<f32>(transforms.world.normal[0].xyz, transforms.world.normal[1].xyz, transforms.world.normal[2].xyz);
-    let normal = normal_matrix * input.normal;
+    let normal = normal_matrix * turned(input.turn, input.normal);
     let size = length(normal);
     let direction = select(vec3<f32>(0.0), normal / size, size > 0.0);
     let normalized = (lighting.lighting_flags & LIGHTING_NORMALIZE_NORMALS) != 0u;
@@ -154,7 +155,7 @@ fn scene_vertex_main(input: VertexInput) -> SceneVertex {
         vertex.position, vertex.diffuse, vertex.specular,
         vertex.texture0, vertex.texture1, vertex.texture2, vertex.texture3,
         vertex.texture4, vertex.texture5, vertex.texture6, vertex.texture7,
-        vertex.fog, position, vec4<f32>(direction, select(size, 1.0, normalized)), input.position.xyz);
+        vertex.fog, position, vec4<f32>(direction, select(size, 1.0, normalized)), vec4<f32>(input.position.xyz, input.place.w));
 }
 
 fn to_energy(colour: vec3<f32>) -> vec3<f32> {
@@ -250,7 +251,7 @@ fn gloss_at(input: PixelInput, surface: Surface, normal: vec3<f32>) -> Gloss {
     let average = textureSampleBias(texture2d0, sampler0, stage_coordinates(pixel.stages[0], input.texture0).xy, 4.0).rgb;
     let along_x = dpdx(normal);
     let along_y = dpdy(normal);
-    let apart = length(fwidth(surface.model_position));
+    let apart = length(fwidth(surface.model_position.xyz));
     if (finish.highlights + finish.reflections == 0.0) {
         return Gloss(vec3<f32>(0.0), 1.0, 0.0, 0.0);
     }
@@ -259,7 +260,7 @@ fn gloss_at(input: PixelInput, surface: Surface, normal: vec3<f32>) -> Gloss {
     let brightness = luminance(painted);
     let stands_out = select(0.0, brightness - luminance(average), textured);
     // From afar the unevenness is finer than a pixel, and evens out.
-    let uneven = mix(1.0, 0.4 + 1.2 * noise_at(surface.model_position * UNEVEN_PER_METRE), UNEVENNESS * saturate1(1.5 - apart));
+    let uneven = mix(1.0, 0.4 + 1.2 * noise_at(surface.model_position.xyz * UNEVEN_PER_METRE), UNEVENNESS * saturate1(1.5 - apart));
     let shine = saturate1(0.5 + stands_out * SHINE_CONTRAST) * saturate1(brightness * 3.0) * uneven;
     let bend = min(dot(along_x, along_x) + dot(along_y, along_y), 0.2);
     let roughness = clamp(finish.roughness + (1.0 - shine) * GRIME_ROUGHNESS, SMOOTHEST, 1.0);
@@ -460,7 +461,7 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
         brightest = BRIGHTEST;
     }
     let energy = energy_of(emissive.rgb) + energy_of(ambient.rgb) * ambient_light + energy_of(diffuse.rgb) * lamp_light;
-    lit.diffuse = vec4<f32>(limited_light(colour_of(energy)), saturate1(diffuse.a));
+    lit.diffuse = vec4<f32>(limited_light(colour_of(energy)), saturate1(diffuse.a) * surface.model_position.w);
     lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
     var colour = textured_pixel(lit);
     var reflected = light.highlight;
