@@ -29,6 +29,7 @@ pub(crate) struct Texture {
     is_decoded: bool,
     used: Rc<Cell<u64>>,
     glow: Cell<TextureGlow>,
+    has_holes: Cell<bool>,
 }
 
 impl Texture {
@@ -153,6 +154,7 @@ impl Texture {
             is_decoded: decoded,
             used: Rc::new(Cell::new(0)),
             glow: Cell::default(),
+            has_holes: Cell::new(true),
         })
     }
 
@@ -174,11 +176,19 @@ impl Texture {
         self.glow.get()
     }
 
+    /** Whether some of it may be left out, if it is drawn by whether it is opaque. */
+    pub fn has_holes(&self) -> bool {
+        self.has_holes.get()
+    }
+
     pub fn upload_level(&self, face: i32, level: i32, pixels: &[u8], pitch: i32) {
         if level == 0 && !self.is_cube && self.format != PixelFormat::P8 {
             let (width, height) = (self.width, self.height);
             self.glow
                 .set(TextureGlow::of(self.format, pixels, width, height, pitch));
+            if self.format == PixelFormat::Dxt1 {
+                self.has_holes.set(BlockDecoder::has_holes(pixels));
+            }
         }
         self.upload(
             face,

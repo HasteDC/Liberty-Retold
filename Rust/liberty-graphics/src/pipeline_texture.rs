@@ -85,6 +85,15 @@ impl PipelineTexture {
             .unwrap_or_default()
     }
 
+    /** Whether some of it may be left out, if it is drawn by whether it is opaque. */
+    pub fn has_holes(&self) -> bool {
+        self.0
+            .resource
+            .borrow()
+            .as_ref()
+            .is_none_or(Texture::has_holes)
+    }
+
     pub fn upload(&self, area: PixelRectangle, pixels: &[u8], pitch: i32) -> bool {
         self.0
             .resource

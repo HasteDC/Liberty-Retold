@@ -206,15 +206,18 @@ impl MeshPart for VMeshPart {
             let is_solid = material.is_some_and(|material| {
                 !material.is_translucent() && !material.base().alpha_blend.get()
             });
-            if is_solid && !material.is_some_and(|material| material.base().alpha_test.get()) {
+            let holes = material
+                .filter(|material| material.base().alpha_test.get())
+                .and_then(|material| material.diffuse_texture())
+                .map(|texture| texture.frame().texture())
+                .filter(PipelineTexture::has_holes);
+            if is_solid && holes.is_none() {
                 solid.end = end;
                 continue;
             }
             throw(solid.clone(), None);
-            if is_solid
-                && let Some(texture) = material.and_then(|material| material.diffuse_texture())
-            {
-                throw(solid.end..end, Some(&texture.frame().texture()));
+            if is_solid {
+                throw(solid.end..end, holes.as_ref());
             }
             solid = end..end;
         }

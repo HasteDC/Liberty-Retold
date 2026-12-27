@@ -42,6 +42,7 @@ use liberty_graphics::BlendFactor;
 use liberty_graphics::CopyPlace;
 use liberty_graphics::Material;
 use liberty_graphics::PipelineIndexBuffer;
+use liberty_graphics::PipelineTexture;
 use liberty_graphics::PipelineVertexBuffer;
 use liberty_graphics::ShadowPart;
 use liberty_graphics::ShortShadows;
@@ -608,7 +609,7 @@ impl AsteroidField {
         let holes = self.material.borrow().clone().and_then(|material| {
             let has_holes = material.base().alpha_test.get();
             let texture = material.diffuse_texture().filter(|_| has_holes)?;
-            Some(texture.frame().texture())
+            Some(texture.frame().texture()).filter(PipelineTexture::has_holes)
         });
         let part = ShadowPart {
             primitives: self.primitive_type.get(),
