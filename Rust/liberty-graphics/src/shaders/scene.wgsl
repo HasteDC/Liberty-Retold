@@ -70,6 +70,8 @@ struct ShadowData {
     count: u32,
     // How far from the camera shadows are seen.
     reach: f32,
+    // The length of short shadows, and the share of the light they take at most.
+    short: vec4<f32>,
 };
 
 // What holds for the whole scene.

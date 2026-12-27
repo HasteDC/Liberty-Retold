@@ -17,7 +17,7 @@ use crate::interop::{DrawCall, Viewport};
 use crate::particles::ParticleSystem;
 use crate::pipeline_options::PipelineOptions;
 use crate::resources::{Dds, GeometryBuffer, PixelConversion, Texture};
-use crate::scene::{PartShape, ShadowPart, ShadowReach};
+use crate::scene::{PartShape, ShadowPart, ShadowReach, ShortShadows};
 use crate::text_painter::TextPainter;
 use crate::{
     AntiAliasing, BuffersInfo, ColorDepth, CopyPlace, DeviceAbilities, DisplayMode, LightSelection,
@@ -1008,13 +1008,13 @@ impl RenderPipeline {
     }
 
     /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`.
-    `planets` are the places of the nearest ones, seen from the camera, and their radii. Returns whether there is a
-    sun, and the pipeline can do so. */
-    pub fn begin_shadows(&mut self, planets: &[(Vec3, f32)]) -> bool {
+    `planets` are the places of the nearest ones, seen from the camera, and their radii, and `short` is what short shadows
+    are like, if there will be any. Returns whether there is a sun, and the pipeline can do so. */
+    pub fn begin_shadows(&mut self, planets: &[(Vec3, f32)], short: Option<ShortShadows>) -> bool {
         let submission = self.submission();
         self.takes_listed_lights()
             && self.view_space_lights()
-            && self.state.begin_shadows(submission, planets)
+            && self.state.begin_shadows(submission, planets, short)
     }
 
     /** Where something at a place seen from the camera throws its shadow, if the player can see it. */
@@ -1022,8 +1022,33 @@ impl RenderPipeline {
         self.state.shadow_reach(place, radius)
     }
 
+    /** The same for a short shadow. */
+    pub fn short_shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        self.state.short_shadow_reach(place, radius)
+    }
+
     /** Has a part throw its shadow. `place` turns and moves it into the space of the camera. */
     pub fn throw_shadow(&mut self, reach: ShadowReach, place: &Affine3, part: &ShadowPart<'_>) {
+        self.throw(reach, false, place, part);
+    }
+
+    /** Has a part throw a short shadow. It has to be closed. */
+    pub fn throw_short_shadow(
+        &mut self,
+        reach: ShadowReach,
+        place: &Affine3,
+        part: &ShadowPart<'_>,
+    ) {
+        self.throw(reach, true, place, part);
+    }
+
+    fn throw(
+        &mut self,
+        reach: ShadowReach,
+        is_short: bool,
+        place: &Affine3,
+        part: &ShadowPart<'_>,
+    ) {
         let topology = match part.primitives {
             PrimitiveType::TriangleList => wgpu::PrimitiveTopology::TriangleList,
             PrimitiveType::TriangleStrip => wgpu::PrimitiveTopology::TriangleStrip,
@@ -1057,7 +1082,7 @@ impl RenderPipeline {
         if let Some((shadows, layout)) = parts {
             let buffers = [vertices.buffer(), indices.buffer()];
             let holes = holes.map(|(_, view)| view);
-            shadows.throw(reach, place, shape, &layout, buffers, holes);
+            shadows.throw(reach, is_short, place, shape, &layout, buffers, holes);
         }
     }
 

@@ -15,6 +15,8 @@ fn sky_seen(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
 // How far the light of the sun gets, for each sphere around the player.
 @group(2) @binding(8) var shadow_maps: texture_depth_2d_array;
 @group(2) @binding(9) var shadow_sampler: sampler_comparison;
+// The same for what throws a short shadow, for some of the spheres.
+@group(2) @binding(10) var short_shadow_maps: texture_depth_2d_array;
 
 // How many pixels of a map a place is taken to lie before its surface, or the surface would throw shadows on itself:
 // the more, the flatter the light falls on it.
@@ -32,6 +34,8 @@ const EDGE_LOOKS: i32 = 32;
 // From this share of its radius on, a map passes into the next one, and from this share of the way on that shadows are
 // seen, they fade out.
 const SHADOW_FADE: f32 = 0.9;
+// Which of the spheres have maps for short shadows, as SHORT_MAPS in sun_shadows.rs.
+const SHORT_MAPS: vec3<u32> = vec3<u32>(5u, 7u, 8u);
 
 // One of so many places that lie evenly spread over a disc.
 fn spread_place(look: i32, looks: i32) -> vec2<f32> {
@@ -87,5 +91,64 @@ fn sun_reaching(position: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
             left *= fade;
         }
     }
-    return sum + left;
+    return (sum + left) * (1.0 - scene.shadows.short.y * short_shadow(position, normal));
+}
+
+// How much of a short shadow lies on a place, by one of the maps. It fades with the distance from what throws it.
+fn short_shadow_by(layer: u32, index: u32, position: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let map = scene.shadows.maps[index];
+    let turn = scene.shadows.sun_from_view;
+    let size = f32(textureDimensions(short_shadow_maps).x);
+    let pixel = 2.0 * map.z * turn[3].z / size;
+    let place = (turn * vec4<f32>(position + normal * pixel, 1.0)).xyz;
+    let at = (((place.xy / place.z - map.xy) / map.z) * vec2<f32>(0.5, -0.5) + 0.5) * size;
+    let distances = scene.shadows.distances[index];
+    let depth = distances.y / (distances.y - distances.x) * (1.0 - distances.x / place.z);
+    var softness = MOST_SOFTNESS;
+    var sum = 0.0;
+    // First how far away it is, and then its edge, which is softer the farther that is.
+    for (var step = 0; step < 2; step++) {
+        var before = 0.0;
+        var found = 0.0;
+        sum = 0.0;
+        for (var look = 0; look < NEAR_LOOKS; look++) {
+            let beside = spread_place(look, NEAR_LOOKS) * softness;
+            let near = textureLoad(short_shadow_maps, vec2<i32>(at + beside), layer, 0);
+            if (near < depth) {
+                let away = place.z - distances.x / (1.0 - near * (distances.y - distances.x) / distances.y);
+                if (away < scene.shadows.short.x) {
+                    before += away;
+                    found += 1.0;
+                    sum += 1.0 - away / scene.shadows.short.x;
+                }
+            }
+        }
+        if (found == 0.0) {
+            return 0.0;
+        }
+        softness = clamp(before / found * SUN_RADIUS / pixel, 1.0, MOST_SOFTNESS);
+    }
+    return sum / f32(NEAR_LOOKS);
+}
+
+fn short_shadow(position: vec3<f32>, normal: vec3<f32>) -> f32 {
+    if (scene.shadows.short.y <= 0.0) {
+        return 0.0;
+    }
+    var left = 1.0;
+    var sum = 0.0;
+    for (var layer = 0u; layer < 3u && left > 0.0; layer++) {
+        let index = SHORT_MAPS[layer];
+        if (index >= scene.shadows.count) {
+            break;
+        }
+        let middle = vec3<f32>(0.0, 0.0, scene.shadows.distances[index].z);
+        let share = distance(position, middle) / scene.shadows.maps[index].w;
+        if (share < 1.0) {
+            let fade = saturate1((share - SHADOW_FADE) / (1.0 - SHADOW_FADE));
+            sum += left * (1.0 - fade) * short_shadow_by(layer, index, position, normal);
+            left *= fade;
+        }
+    }
+    return sum;
 }

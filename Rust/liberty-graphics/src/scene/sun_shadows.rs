@@ -14,12 +14,24 @@ use crate::shaders::ShaderCode;
 
 const MAPS: usize = ShadowDetail::DEPTHS.len();
 const PLANETS: usize = 2;
+/** The maps that there are a second time, for short shadows alone. In a map only what is nearest to the sun is seen, so
+something far away would hide what is close by. As SHORT_MAPS in scene_maps.wgsl. */
+const SHORT_MAPS: [usize; 3] = [5, 7, 8];
+
+/** Shadows that fade out behind what throws them, as those of small things do: up to this length in metres, and with this
+share of the light of the sun taken at most. */
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ShortShadows {
+    pub length: f32,
+    pub darkness: f32,
+}
 
 /** The shadows of what stands in the light of the sun, as maps of how far that light gets. What throws them is given
 for them alone, whether the player sees it or not, and only by its shape. Equal parts are drawn at once. */
 pub(crate) struct SunShadows {
     context: Rc<GpuContext>,
     pub maps: wgpu::TextureView,
+    pub short_maps: wgpu::TextureView,
     program: Option<Program>,
     view: Option<SunView>,
     drawing: Option<Drawing>,
@@ -31,6 +43,7 @@ struct Program {
     detail: ShadowDetail,
     module: wgpu::ShaderModule,
     layers: Vec<wgpu::TextureView>,
+    short_layers: Vec<wgpu::TextureView>,
     views: wgpu::Buffer,
     views_stride: u32,
     views_group: wgpu::BindGroup,
@@ -41,7 +54,8 @@ struct Program {
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
 }
 
-type PipelineKey = (VertexFormat, wgpu::PrimitiveTopology, bool);
+/** The last two say whether it has holes, and whether only the faces that look away from the sun are drawn. */
+type PipelineKey = (VertexFormat, wgpu::PrimitiveTopology, bool, bool);
 
 /** A shape, and the numbers of the places it is at. */
 type Repeated = (PartShape, Range<u32>);
@@ -50,6 +64,8 @@ struct Drawing {
     seen: SeenFromSun,
     maps: Vec<SunMap>,
     parts: Vec<Part>,
+    short: Option<ShortShadows>,
+    short_parts: Vec<Part>,
     pipelines: Vec<PipelineKey>,
     buffers: HashMap<u64, wgpu::Buffer>,
     holes: HashMap<u64, wgpu::BindGroup>,
@@ -114,6 +130,8 @@ pub(crate) struct ShadowConstants {
     /** How far from the camera shadows are seen. */
     reach: f32,
     padding: u32,
+    /** The length and the darkness of short shadows. */
+    short: Vec4,
 }
 
 impl ShadowConstants {
@@ -127,6 +145,7 @@ impl ShadowConstants {
         count: 0,
         reach: 0.0,
         padding: 0,
+        short: Vec4::ZERO,
     };
 }
 
@@ -140,27 +159,36 @@ impl SunShadows {
         let detail = ShadowDetail::of(GraphicsSettings::shadows())
             .filter(|_| SceneLights::reads_maps(context));
         let size = detail.map_or(1, |detail| detail.size);
-        let maps = context.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadows of the sun"),
-            size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: MAPS as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: Program::FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        Self {
-            context: context.clone(),
-            maps: maps.create_view(&wgpu::TextureViewDescriptor {
+        let maps = |size, count: usize| {
+            context.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("shadows of the sun"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: count as u32,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: Program::FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let whole = |maps: &wgpu::Texture| {
+            maps.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
-            }),
-            program: detail.map(|detail| Program::new(&context.device, &maps, detail)),
+            })
+        };
+        // Short shadows are soft, and need no more than half of the pixels.
+        let (maps, short_maps) = (maps(size, MAPS), maps((size / 2).max(1), SHORT_MAPS.len()));
+        Self {
+            context: context.clone(),
+            maps: whole(&maps),
+            short_maps: whole(&short_maps),
+            program: detail.map(|detail| Program::new(&context.device, &maps, &short_maps, detail)),
             view: None,
             drawing: None,
             drawn_for: 0,
@@ -176,6 +204,7 @@ impl SunShadows {
         camera: &Affine3,
         spread: f32,
         planets: &[(Vec3, f32)],
+        short: Option<ShortShadows>,
     ) -> Option<ShadowConstants> {
         let program = self.program.as_ref()?;
         if self.drawn_for == submission {
@@ -202,6 +231,9 @@ impl SunShadows {
             sun: sun.0 as u32,
             count: maps.len() as u32,
             reach: maps.last().map_or(0.0, |map| map.depth as f32),
+            short: short.map_or(Vec4::ZERO, |short| {
+                Vec4::new(short.length, short.darkness, 0.0, 0.0)
+            }),
             ..ShadowConstants::NONE
         };
         for (constant, (place, radius)) in constants.planets.iter_mut().zip(planets) {
@@ -222,6 +254,8 @@ impl SunShadows {
             seen,
             maps,
             parts: Vec::new(),
+            short,
+            short_parts: Vec::new(),
             pipelines: Vec::new(),
             buffers: HashMap::new(),
             holes: HashMap::new(),
@@ -247,10 +281,31 @@ impl SunShadows {
         (reached != 0).then_some(ShadowReach(reached))
     }
 
-    /** Has a part throw its shadow. `place` turns and moves it into the space of the camera. */
+    /** The maps for short shadows that something reaches. None if it is too far from all that they hold. */
+    pub fn short_reach(&self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        let drawing = self.drawing.as_ref()?;
+        let length = f64::from(drawing.short?.length);
+        let offset = drawing.seen.turn * mirror() * place.as_dvec3();
+        let radius = f64::from(radius);
+        let reached = SHORT_MAPS
+            .iter()
+            .filter_map(|&map| drawing.maps.get(map))
+            .enumerate()
+            .filter(|(_, map)| {
+                map.is_reached(offset, radius)
+                    && offset.z - map.center.z > -(map.radius + radius + length)
+            })
+            .fold(0u16, |reached, (index, _)| reached | 1 << index);
+        (reached != 0).then_some(ShadowReach(reached))
+    }
+
+    /** Has a part throw its shadow, a short one or as far as it goes. `place` turns and moves it into the space of the
+    camera. */
+    #[allow(clippy::too_many_arguments)]
     pub fn throw(
         &mut self,
         reach: ShadowReach,
+        is_short: bool,
         place: &Affine3,
         mut shape: PartShape,
         layout: &PartLayout,
@@ -262,7 +317,8 @@ impl SunShadows {
         };
         let holes = holes.filter(|_| layout.texture.is_some());
         let device = &self.context.device;
-        let key = (layout.format, layout.topology, holes.is_some());
+        // Something that throws a short shadow is closed, and does not shade itself.
+        let key = (layout.format, layout.topology, holes.is_some(), is_short);
         let known = drawing.pipelines.iter().position(|known| *known == key);
         shape.pipeline = known.unwrap_or_else(|| {
             program.prepare(device, key, layout);
@@ -284,7 +340,12 @@ impl SunShadows {
             turn * place.translation,
         ))
         .transpose();
-        drawing.parts.push(Part {
+        let parts = if is_short {
+            &mut drawing.short_parts
+        } else {
+            &mut drawing.parts
+        };
+        parts.push(Part {
             shape,
             reach,
             place: PartPlace([rows.x_axis, rows.y_axis, rows.z_axis]),
@@ -300,24 +361,44 @@ impl SunShadows {
         if self.drawn_for != recorder.submission() {
             return false;
         }
-        drawing.parts.sort_unstable_by_key(|part| part.shape);
-        let mut places: Vec<PartPlace> = Vec::with_capacity(drawing.parts.len() * 2);
-        let mut runs: Vec<Vec<Repeated>> = Vec::with_capacity(drawing.maps.len());
-        for index in 0..drawing.maps.len() {
-            let mut run: Vec<Repeated> = Vec::new();
-            for part in &drawing.parts {
-                if part.reach.0 & 1 << index == 0 {
-                    continue;
-                }
-                let place = places.len() as u32;
-                places.push(part.place);
-                match run.last_mut() {
-                    Some((shape, places)) if *shape == part.shape => places.end = place + 1,
-                    _ => run.push((part.shape, place..place + 1)),
-                }
-            }
-            runs.push(run);
+        let mut parts = std::mem::take(&mut drawing.parts);
+        let maps = program.layers.iter().enumerate().take(drawing.maps.len());
+        self.draw_maps(recorder, program, &drawing, &mut parts, maps);
+        if drawing.short.is_some() {
+            let mut parts = std::mem::take(&mut drawing.short_parts);
+            let maps = SHORT_MAPS.into_iter().zip(&program.short_layers);
+            let maps = maps.filter(|(map, _)| *map < drawing.maps.len());
+            self.draw_maps(recorder, program, &drawing, &mut parts, maps);
         }
+        true
+    }
+
+    /** Draws parts into maps, which are given with the number of the view that each is seen from. */
+    fn draw_maps<'a>(
+        &self,
+        recorder: &mut Recorder,
+        program: &Program,
+        drawing: &Drawing,
+        parts: &mut [Part],
+        maps: impl Iterator<Item = (usize, &'a wgpu::TextureView)>,
+    ) {
+        parts.sort_unstable_by_key(|part| part.shape);
+        let mut places: Vec<PartPlace> = Vec::with_capacity(parts.len() * 2);
+        let maps: Vec<(usize, &wgpu::TextureView, Vec<Repeated>)> = maps
+            .enumerate()
+            .map(|(index, (view, layer))| {
+                let mut run: Vec<Repeated> = Vec::new();
+                for part in parts.iter().filter(|part| part.reach.0 & 1 << index != 0) {
+                    let place = places.len() as u32;
+                    places.push(part.place);
+                    match run.last_mut() {
+                        Some((shape, places)) if *shape == part.shape => places.end = place + 1,
+                        _ => run.push((part.shape, place..place + 1)),
+                    }
+                }
+                (view, layer, run)
+            })
+            .collect();
         let places = (!places.is_empty()).then(|| {
             recorder.vertex_ring.upload(
                 &self.context.device,
@@ -326,11 +407,11 @@ impl SunShadows {
             )
         });
         let encoder = recorder.ahead();
-        for (index, run) in runs.iter().enumerate() {
+        for (view, layer, run) in &maps {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows of the sun"),
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &program.layers[index],
+                    view: layer,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -341,22 +422,23 @@ impl SunShadows {
             });
             if let Some((_, buffer, offset)) = &places {
                 pass.set_vertex_buffer(1, buffer.slice(*offset..));
-                pass.set_bind_group(
-                    0,
-                    &program.views_group,
-                    &[index as u32 * program.views_stride],
-                );
-                program.draw(&mut pass, &drawing, run);
+                let view = *view as u32 * program.views_stride;
+                pass.set_bind_group(0, &program.views_group, &[view]);
+                program.draw(&mut pass, drawing, run);
             }
         }
-        true
     }
 }
 
 impl Program {
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 
-    fn new(device: &wgpu::Device, maps: &wgpu::Texture, detail: ShadowDetail) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        maps: &wgpu::Texture,
+        short_maps: &wgpu::Texture,
+        detail: ShadowDetail,
+    ) -> Self {
         const VIEW_SIZE: u64 = size_of::<Mat4>() as u64;
         let views_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow views"),
@@ -400,6 +482,18 @@ impl Program {
                 },
             ],
         });
+        let layers = |maps: &wgpu::Texture| {
+            (0..maps.depth_or_array_layers())
+                .map(|layer| {
+                    maps.create_view(&wgpu::TextureViewDescriptor {
+                        dimension: Some(wgpu::TextureViewDimension::D2),
+                        base_array_layer: layer,
+                        array_layer_count: Some(1),
+                        ..Default::default()
+                    })
+                })
+                .collect()
+        };
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("shadow"),
@@ -413,16 +507,8 @@ impl Program {
                 label: Some("Shadow"),
                 source: wgpu::ShaderSource::Wgsl(ShaderCode::load("Shadow").into()),
             }),
-            layers: (0..MAPS as u32)
-                .map(|layer| {
-                    maps.create_view(&wgpu::TextureViewDescriptor {
-                        dimension: Some(wgpu::TextureViewDimension::D2),
-                        base_array_layer: layer,
-                        array_layer_count: Some(1),
-                        ..Default::default()
-                    })
-                })
-                .collect(),
+            layers: layers(maps),
+            short_layers: layers(short_maps),
             views_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("shadow views"),
                 layout: &views_layout,
@@ -477,7 +563,7 @@ impl Program {
         if self.pipelines.contains_key(&key) {
             return;
         }
-        let (_, topology, holed) = key;
+        let (_, topology, holed, turned_away) = key;
         let vertices = |attributes| wgpu::VertexBufferLayout {
             array_stride: layout.stride,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -523,6 +609,7 @@ impl Program {
             primitive: wgpu::PrimitiveState {
                 topology,
                 strip_index_format: strip.then_some(wgpu::IndexFormat::Uint16),
+                cull_mode: turned_away.then_some(wgpu::Face::Front),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {

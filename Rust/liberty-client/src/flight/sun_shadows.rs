@@ -1,3 +1,4 @@
+use crate::flight::AsteroidFields;
 use crate::flight::ClientGameObject;
 use crate::flight::NearObjects;
 use glam::Vec3;
@@ -6,7 +7,7 @@ use liberty_game::common::ObjectType;
 use liberty_rendering::interop::RenderHost;
 use std::rc::Rc;
 
-/** Has the ships and stations around the player throw shadows in the light of the sun. They do so apart from the view of
+/** Has the ships, stations and asteroids around the player throw shadows in the light of the sun. They do so apart from the view of
 the player, so that the shadow of something behind them does not vanish. */
 pub struct SunShadows;
 
@@ -14,8 +15,17 @@ impl SunShadows {
     pub fn throw(camera: &Rc<dyn IRenderCamera>) {
         let solars = NearObjects::solars(camera);
         let planets = Self::planets(&solars, camera);
-        if !RenderHost::pipeline().borrow_mut().begin_shadows(&planets) {
+        let fields = AsteroidFields::throwing_shadows(camera.position());
+        // There is one kind of short shadows at a time, that of the first field.
+        let short = fields.first().map(|field| field.shadows.get());
+        if !RenderHost::pipeline()
+            .borrow_mut()
+            .begin_shadows(&planets, short)
+        {
             return;
+        }
+        for field in &fields {
+            field.throw_shadows(camera);
         }
         for object in &solars {
             Self::throw_object(object, camera);

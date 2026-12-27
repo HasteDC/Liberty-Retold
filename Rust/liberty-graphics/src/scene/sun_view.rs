@@ -138,9 +138,11 @@ impl SunView {
             // A sphere that is seen from the side looks a little wider.
             let half_width = radius / (least - radius) * 1.05;
             let pixel = 2.0 * half_width / detail.size as f64;
+            // The maps for short shadows have pixels twice as wide, and they may not crawl either.
+            let step = 2.0 * pixel;
             Some(SunMap {
-                middle: (place.truncate() / place.z / pixel).round() * pixel,
-                half_width: half_width + pixel,
+                middle: (place.truncate() / place.z / step).round() * step,
+                half_width: half_width + step,
                 pixel,
                 near: place.z - radius,
                 far: place.z + radius,
@@ -267,7 +269,7 @@ mod tests {
         let (_, after) = maps(&view, moved, 0.9, 0.8);
         for (before, after) in before.iter().zip(&after) {
             assert_eq!(before.half_width, after.half_width);
-            let pixels = (after.middle - before.middle) / before.pixel;
+            let pixels = (after.middle - before.middle) / (2.0 * before.pixel);
             assert!((pixels - pixels.round()).length() < 1e-4, "{pixels}");
         }
     }

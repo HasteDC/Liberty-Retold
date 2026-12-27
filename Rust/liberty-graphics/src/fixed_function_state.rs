@@ -9,7 +9,7 @@ use crate::fixed_function::{
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawCall, Viewport};
-use crate::scene::{PartLayout, ShadowConstants, ShadowReach, SunShadows};
+use crate::scene::{PartLayout, ShadowConstants, ShadowReach, ShortShadows, SunShadows};
 use crate::state_tables::StateTables;
 use crate::{
     CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
@@ -347,7 +347,12 @@ impl FixedFunctionState {
         }
     }
 
-    pub fn begin_shadows(&mut self, submission: u64, planets: &[(Vec3, f32)]) -> bool {
+    pub fn begin_shadows(
+        &mut self,
+        submission: u64,
+        planets: &[(Vec3, f32)],
+        short: Option<ShortShadows>,
+    ) -> bool {
         let (wide, high) = (self.projection.x_axis.x, self.projection.y_axis.y);
         let spread = wide.recip().hypot(high.recip());
         let Some(scene) = &mut self.functions().scene else {
@@ -359,7 +364,7 @@ impl FixedFunctionState {
         let camera = scene.lights.camera();
         let shadows = scene
             .shadows
-            .begin(submission, sun, &camera, spread, planets);
+            .begin(submission, sun, &camera, spread, planets, short);
         if let Some(shadows) = shadows {
             scene.lights.set_shadows(shadows);
         }
@@ -369,6 +374,11 @@ impl FixedFunctionState {
     pub fn shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
         let scene = self.functions().scene.as_ref()?;
         scene.shadows.reach(place, radius)
+    }
+
+    pub fn short_shadow_reach(&mut self, place: Vec3, radius: f32) -> Option<ShadowReach> {
+        let scene = self.functions().scene.as_ref()?;
+        scene.shadows.short_reach(place, radius)
     }
 
     /** The shadows, and where parts whose vertices have this format have what is needed for them. */

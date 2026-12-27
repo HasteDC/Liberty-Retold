@@ -16,7 +16,7 @@ pub use listed_light::*;
 pub(crate) use replay::*;
 pub(crate) use scene_lights::*;
 pub use shadow_part::*;
-pub use sun_shadows::ShadowReach;
 pub(crate) use sun_shadows::*;
+pub use sun_shadows::{ShadowReach, ShortShadows};
 pub(crate) use sun_view::*;
 pub(crate) use surroundings::*;

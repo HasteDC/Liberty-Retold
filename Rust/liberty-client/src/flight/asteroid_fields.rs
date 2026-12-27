@@ -70,6 +70,14 @@ impl AsteroidFields {
             }
         }
     }
+    /** The fields whose asteroids throw shadows around the player. */
+    pub fn throwing_shadows(position: Vec3) -> Vec<Rc<AsteroidField>> {
+        let mut fields = Self::all();
+        fields.retain(|field| {
+            ClientConfig::is_option_on(ConfigOption::Asteroids) && field.throws_shadows(position)
+        });
+        fields
+    }
     pub fn draw(camera: &Rc<dyn IRenderCamera>) {
         if ClientConfig::is_option_on(ConfigOption::Asteroids) {
             for asteroid_field in Self::all() {

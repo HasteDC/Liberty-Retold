@@ -41,7 +41,10 @@ use liberty_game::common::UniverseZone;
 use liberty_graphics::BlendFactor;
 use liberty_graphics::CopyPlace;
 use liberty_graphics::Material;
+use liberty_graphics::PipelineIndexBuffer;
 use liberty_graphics::PipelineVertexBuffer;
+use liberty_graphics::ShadowPart;
+use liberty_graphics::ShortShadows;
 use liberty_graphics::VertexBufferDescription;
 use liberty_platform::FloatConversion;
 use liberty_platform::Log;
@@ -71,6 +74,9 @@ pub struct AsteroidField {
     pub material: RefCell<Option<Rc<dyn MaterialBase>>>,
     pub vertices: RefCell<Option<Vec<FieldVertex>>>,
     vertex_buffer: RefCell<PipelineVertexBuffer>,
+    /** The indices of a block for its shadow. */
+    index_buffer: RefCell<PipelineIndexBuffer>,
+    pub shadows: Cell<ShortShadows>,
     blocks: RefCell<AsteroidBlocks>,
     /** How far the asteroids of a block reach from its centre. */
     block_radius: Cell<f32>,
@@ -104,6 +110,12 @@ pub struct AsteroidField {
 
 impl AsteroidField {
     pub const EXCLUSION_INTERVAL: f32 = 0.5;
+    /** The shadows of asteroids, if the file does not say anything else. Those of all that lie before the sun would only
+    be a mess of dark and bright ones. */
+    const SHADOWS: ShortShadows = ShortShadows {
+        length: 600.0,
+        darkness: 0.6,
+    };
     pub fn new() -> Rc<Self> {
         let common_field = CommonAsteroids::create_asteroid_field(CurrentSystem::get_id());
         if let Some(common_field) = &common_field {
@@ -127,6 +139,8 @@ impl AsteroidField {
             material: RefCell::new(None),
             vertices: RefCell::new(None),
             vertex_buffer: RefCell::new(PipelineVertexBuffer::none()),
+            index_buffer: RefCell::new(PipelineIndexBuffer::none()),
+            shadows: Cell::new(Self::SHADOWS),
             blocks: RefCell::new(AsteroidBlocks::default()),
             block_radius: Cell::new(0.0),
             far_indices: RefCell::new(Vec::new()),
@@ -184,6 +198,9 @@ impl AsteroidField {
         *self.vertices.borrow_mut() = None;
         *self.indices.borrow_mut() = None;
         AsteroidRendering::release(&mut self.vertex_buffer.borrow_mut());
+        self.index_buffer
+            .replace(PipelineIndexBuffer::none())
+            .dispose();
         self.shapes.unload();
         self.release_groups();
         *self.exclusions.borrow_mut() = None;
@@ -203,6 +220,7 @@ impl AsteroidField {
         self.empty_cube_frequency.set(0.0);
         self.thinning.set(None);
         self.fade_distance.set(None);
+        self.shadows.set(Self::SHADOWS);
         let mut lod = 0;
         self.max_alpha.set(1.0);
         self.has_band.set(false);
@@ -236,6 +254,11 @@ impl AsteroidField {
                         } else if ini.is_value("fill_dist") {
                             self.fill_distance
                                 .set(FloatConversion::float_to_int(ini.get_float(0)));
+                        } else if ini.is_value("cast_shadows") {
+                            self.shadows.set(ShortShadows {
+                                length: ini.get_float(0),
+                                darkness: ini.get_float(1).clamp(0.0, 1.0),
+                            });
                         } else if ini.is_value("fade_dist") {
                             self.fade_distance.set(Some(ini.get_float(0)));
                         } else if ini.is_value("thin_out") {
@@ -496,6 +519,9 @@ impl AsteroidField {
         }
 
         AsteroidRendering::release(&mut self.vertex_buffer.borrow_mut());
+        self.index_buffer
+            .replace(PipelineIndexBuffer::none())
+            .dispose();
         let vertex_count = vertices.len() as u16;
         FieldVertex::describe(
             &mut self.vertex_description.borrow_mut(),
@@ -546,13 +572,78 @@ impl AsteroidField {
             })
             .cloned()
     }
-    fn start_cubes(&self) -> bool {
-        let vertex_count = self.vertex_description.borrow().vertex_count;
-        if !AsteroidRendering::prepare_vertex_buffer(
+    fn prepare_vertex_buffer(&self) -> bool {
+        AsteroidRendering::prepare_vertex_buffer(
             &mut self.vertex_buffer.borrow_mut(),
             self.vertices.borrow().as_deref(),
-            vertex_count,
-        ) {
+            self.vertex_description.borrow().vertex_count,
+        )
+    }
+    /** Whether its asteroids throw shadows that may be seen from a position. */
+    pub fn throws_shadows(&self, position: Vec3) -> bool {
+        let shadows = self.shadows.get();
+        shadows.length > 0.0
+            && shadows.darkness > 0.0
+            && self.max_alpha.get() >= 1.0
+            && ClientConfig::is_option_on(ConfigOption::Objects)
+            && self
+                .common_field
+                .borrow()
+                .as_ref()
+                .is_some_and(|field| field.near_field(position))
+    }
+    /** Has the asteroids around the player throw their shadows. */
+    pub fn throw_shadows(&self, camera: &Rc<dyn IRenderCamera>) {
+        if !self.prepare_vertex_buffer() {
+            return;
+        }
+        let pipeline = RenderHost::pipeline();
+        let mut pipeline = pipeline.borrow_mut();
+        let mut index_buffer = self.index_buffer.borrow_mut();
+        if *index_buffer == PipelineIndexBuffer::none()
+            && let Some(indices) = &*self.indices.borrow()
+        {
+            *index_buffer = pipeline.create_index_buffer(indices);
+        }
+        let holes = self.material.borrow().clone().and_then(|material| {
+            let has_holes = material.base().alpha_test.get();
+            let texture = material.diffuse_texture().filter(|_| has_holes)?;
+            Some(texture.frame().texture())
+        });
+        let part = ShadowPart {
+            primitives: self.primitive_type.get(),
+            vertices: &self.vertex_buffer.borrow(),
+            indices: &index_buffer,
+            base_vertex: 0,
+            first: 0,
+            count: self.index_count.get(),
+            holes: holes.as_ref(),
+        };
+        let position = camera.position();
+        let to_camera = camera.inverse_transform();
+        let block_radius = self.block_radius.get();
+        let pipeline = RefCell::new(&mut *pipeline);
+        let reach = |center: Vec3, radius: f32| {
+            let place = to_camera.transform_point3(center);
+            pipeline.borrow_mut().short_shadow_reach(place, radius)
+        };
+        let blocks = self.blocks.borrow();
+        let block_size = self.cube_size.get() as f32;
+        for block in blocks.seen(position, block_size, block_radius, |center, radius| {
+            reach(center, radius).is_some()
+        }) {
+            if block.center.distance(position) < block.reach
+                && let Some(reach) = reach(block.center, block_radius)
+            {
+                let place = Affine3::from_rotation_translation(block.turn, block.center);
+                pipeline
+                    .borrow_mut()
+                    .throw_short_shadow(reach, &(to_camera * place), &part);
+            }
+        }
+    }
+    fn start_cubes(&self) -> bool {
+        if !self.prepare_vertex_buffer() {
             Log::warning("Vertex buffer copy in asteroid field failed");
             return false;
         }

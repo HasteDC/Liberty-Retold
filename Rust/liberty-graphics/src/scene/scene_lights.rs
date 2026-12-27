@@ -16,6 +16,7 @@ const SKY_MAP: u32 = 6;
 const SKY_SAMPLER: u32 = 7;
 const SHADOW_MAPS: u32 = 8;
 const SHADOW_SAMPLER: u32 = 9;
+const SHORT_SHADOW_MAPS: u32 = 10;
 
 /** What colours are raised to for their energy, as in scene.wgsl. */
 #[repr(C)]
@@ -42,6 +43,7 @@ struct SceneMaps {
     sky: wgpu::TextureView,
     sky_sampler: wgpu::Sampler,
     shadows: wgpu::TextureView,
+    short_shadows: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
 }
 
@@ -92,6 +94,7 @@ impl SceneLights {
                 sky: surroundings.map.clone(),
                 sky_sampler: device.create_sampler(&smooth),
                 shadows: shadows.maps.clone(),
+                short_shadows: shadows.short_maps.clone(),
                 shadow_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                     compare: Some(wgpu::CompareFunction::LessEqual),
                     ..smooth
@@ -129,14 +132,16 @@ impl SceneLights {
                 SKY_SAMPLER,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             ));
-            entries.push(map(
-                SHADOW_MAPS,
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-            ));
+            for maps in [SHADOW_MAPS, SHORT_SHADOW_MAPS] {
+                entries.push(map(
+                    maps,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ));
+            }
             entries.push(map(
                 SHADOW_SAMPLER,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
@@ -368,6 +373,10 @@ impl SceneLights {
                 (
                     SHADOW_SAMPLER,
                     wgpu::BindingResource::Sampler(&maps.shadow_sampler),
+                ),
+                (
+                    SHORT_SHADOW_MAPS,
+                    wgpu::BindingResource::TextureView(&maps.short_shadows),
                 ),
             ] {
                 entries.push(wgpu::BindGroupEntry { binding, resource });
