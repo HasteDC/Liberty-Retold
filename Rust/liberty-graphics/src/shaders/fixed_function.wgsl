@@ -1,4 +1,4 @@
-const STAGES: u32 = 8u;
+const STAGES: u32 = 4u;
 const LIGHTS: u32 = 8u;
 
 const FVF_POSITION: u32 = 0xEu;
@@ -136,7 +136,7 @@ struct StageData {
 };
 
 struct Stages {
-    stages: array<StageData, 8>,
+    stages: array<StageData, 4>,
     texture_factor: vec4<f32>,
     fog_color: vec4<f32>,
     fog_parameters: vec4<f32>,
@@ -149,11 +149,11 @@ struct Stages {
     alpha_reference: u32,
     specular_enable: u32,
     no_texture: vec4<f32>,
-    point_filters: array<vec4<u32>, 2>,
+    point_filters: vec4<u32>,
 };
 
 struct Draw {
-    texture_sizes: array<vec4<u32>, 2>,
+    texture_sizes: vec4<u32>,
     screen: vec4<f32>,
     depth_range: vec4<f32>,
     vertex_format: u32,
@@ -169,26 +169,14 @@ struct Draw {
 @group(1) @binding(1) var texture2d1: texture_2d<f32>;
 @group(1) @binding(2) var texture2d2: texture_2d<f32>;
 @group(1) @binding(3) var texture2d3: texture_2d<f32>;
-@group(1) @binding(4) var texture2d4: texture_2d<f32>;
-@group(1) @binding(5) var texture2d5: texture_2d<f32>;
-@group(1) @binding(6) var texture2d6: texture_2d<f32>;
-@group(1) @binding(7) var texture2d7: texture_2d<f32>;
-@group(1) @binding(8) var textureCube0: texture_cube<f32>;
-@group(1) @binding(9) var textureCube1: texture_cube<f32>;
-@group(1) @binding(10) var textureCube2: texture_cube<f32>;
-@group(1) @binding(11) var textureCube3: texture_cube<f32>;
-@group(1) @binding(12) var textureCube4: texture_cube<f32>;
-@group(1) @binding(13) var textureCube5: texture_cube<f32>;
-@group(1) @binding(14) var textureCube6: texture_cube<f32>;
-@group(1) @binding(15) var textureCube7: texture_cube<f32>;
-@group(1) @binding(16) var sampler0: sampler;
-@group(1) @binding(17) var sampler1: sampler;
-@group(1) @binding(18) var sampler2: sampler;
-@group(1) @binding(19) var sampler3: sampler;
-@group(1) @binding(20) var sampler4: sampler;
-@group(1) @binding(21) var sampler5: sampler;
-@group(1) @binding(22) var sampler6: sampler;
-@group(1) @binding(23) var sampler7: sampler;
+@group(1) @binding(4) var textureCube0: texture_cube<f32>;
+@group(1) @binding(5) var textureCube1: texture_cube<f32>;
+@group(1) @binding(6) var textureCube2: texture_cube<f32>;
+@group(1) @binding(7) var textureCube3: texture_cube<f32>;
+@group(1) @binding(8) var sampler0: sampler;
+@group(1) @binding(9) var sampler1: sampler;
+@group(1) @binding(10) var sampler2: sampler;
+@group(1) @binding(11) var sampler3: sampler;
 
 struct VertexInput {
     @location(0) position: vec4<f32>,
@@ -199,13 +187,9 @@ struct VertexInput {
     @location(5) texture1: vec4<f32>,
     @location(6) texture2: vec4<f32>,
     @location(7) texture3: vec4<f32>,
-    @location(8) texture4: vec4<f32>,
-    @location(9) texture5: vec4<f32>,
-    @location(10) texture6: vec4<f32>,
-    @location(11) texture7: vec4<f32>,
     // Where this copy goes, and how much of it shows.
-    @location(12) place: vec4<f32>,
-    @location(13) turn: vec4<f32>,
+    @location(8) place: vec4<f32>,
+    @location(9) turn: vec4<f32>,
 };
 
 struct PixelInput {
@@ -216,11 +200,7 @@ struct PixelInput {
     @location(3) texture1: vec4<f32>,
     @location(4) texture2: vec4<f32>,
     @location(5) texture3: vec4<f32>,
-    @location(6) texture4: vec4<f32>,
-    @location(7) texture5: vec4<f32>,
-    @location(8) texture6: vec4<f32>,
-    @location(9) texture7: vec4<f32>,
-    @location(10) fog: vec2<f32>,
+    @location(6) fog: vec2<f32>,
 };
 
 // The brightest colour a texture stage can give. Lights of a scene shine brighter than white.
@@ -251,7 +231,7 @@ fn lerp4(low: vec4<f32>, high: vec4<f32>, amount: vec4<f32>) -> vec4<f32> {
 }
 
 fn texture_size(coordinate_set: u32) -> u32 {
-    return draw.texture_sizes[coordinate_set >> 2u][coordinate_set & 3u];
+    return draw.texture_sizes[coordinate_set];
 }
 
 fn extend(value: vec4<f32>, size: u32) -> vec4<f32> {
@@ -298,11 +278,7 @@ fn set_texture(output: ptr<function, PixelInput>, stage: u32, value: vec4<f32>) 
         case 0u: { (*output).texture0 = value; }
         case 1u: { (*output).texture1 = value; }
         case 2u: { (*output).texture2 = value; }
-        case 3u: { (*output).texture3 = value; }
-        case 4u: { (*output).texture4 = value; }
-        case 5u: { (*output).texture5 = value; }
-        case 6u: { (*output).texture6 = value; }
-        default: { (*output).texture7 = value; }
+        default: { (*output).texture3 = value; }
     }
 }
 
@@ -328,7 +304,7 @@ fn transformed_vertex(input: VertexInput, light_vertex: bool) -> PixelInput {
     output.diffuse = vec4<f32>(0.0);
     output.specular = vec4<f32>(0.0);
     output.fog = vec2<f32>(0.0);
-    var textures = array<vec4<f32>, 8>(input.texture0, input.texture1, input.texture2, input.texture3, input.texture4, input.texture5, input.texture6, input.texture7);
+    var textures = array<vec4<f32>, 4>(input.texture0, input.texture1, input.texture2, input.texture3);
     let fvf = draw.vertex_format;
     var diffuse = select(vec4<f32>(1.0, 1.0, 1.0, 1.0), input.diffuse.bgra, (fvf & FVF_DIFFUSE) != 0u);
     var specular = select(vec4<f32>(0.0, 0.0, 0.0, 0.0), input.specular.bgra, (fvf & FVF_SPECULAR) != 0u);
@@ -532,7 +508,7 @@ fn stage_texel(stage: u32, data: StageData, value: vec4<f32>, plane: texture_2d<
         return pixel.no_texture;
     }
     let coordinates = stage_coordinates(data, value).xy;
-    let filters = pixel.point_filters[stage >> 2u][stage & 3u];
+    let filters = pixel.point_filters[stage];
     if (filters == 0u) {
         return textureSample(plane, stage_sampler, coordinates);
     }
@@ -548,7 +524,7 @@ fn stage_texel(stage: u32, data: StageData, value: vec4<f32>, plane: texture_2d<
 }
 
 // What the textures of all stages show at this pixel.
-var<private> texels: array<vec4<f32>, 8>;
+var<private> texels: array<vec4<f32>, 4>;
 
 @fragment
 fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
@@ -574,22 +550,6 @@ fn sample_textures(input: PixelInput) {
         return;
     }
     texels[3] = stage_texel(3u, pixel.stages[3], input.texture3, texture2d3, textureCube3, sampler3);
-    if (pixel.stages[4].color_operation == TOP_DISABLE) {
-        return;
-    }
-    texels[4] = stage_texel(4u, pixel.stages[4], input.texture4, texture2d4, textureCube4, sampler4);
-    if (pixel.stages[5].color_operation == TOP_DISABLE) {
-        return;
-    }
-    texels[5] = stage_texel(5u, pixel.stages[5], input.texture5, texture2d5, textureCube5, sampler5);
-    if (pixel.stages[6].color_operation == TOP_DISABLE) {
-        return;
-    }
-    texels[6] = stage_texel(6u, pixel.stages[6], input.texture6, texture2d6, textureCube6, sampler6);
-    if (pixel.stages[7].color_operation == TOP_DISABLE) {
-        return;
-    }
-    texels[7] = stage_texel(7u, pixel.stages[7], input.texture7, texture2d7, textureCube7, sampler7);
 }
 
 // The colour the texture stages make of the light and the textures.

@@ -138,7 +138,7 @@ fn mirror() -> DMat3 {
 impl SunShadows {
     pub fn new(context: &Rc<GpuContext>) -> Self {
         let detail = ShadowDetail::of(GraphicsSettings::shadows())
-            .filter(|_| SceneLights::binds_maps(context));
+            .filter(|_| SceneLights::reads_maps(context));
         let size = detail.map_or(1, |detail| detail.size);
         let maps = context.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadows of the sun"),

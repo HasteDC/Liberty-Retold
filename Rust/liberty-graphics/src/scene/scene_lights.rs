@@ -55,7 +55,7 @@ pub(crate) struct SceneLights {
     camera: Affine3,
     /** Where the sun was in the world when shadows were last thrown. */
     last_sun: Option<Vec3>,
-    /** The sky and the shadows of the sun, if the device can bind them as well. */
+    /** The sky and the shadows of the sun, if the device can read them. */
     maps: Option<SceneMaps>,
     grid: LightGrid,
     constants: Vec<ListedLightConstants>,
@@ -67,8 +67,6 @@ pub(crate) struct SceneLights {
 }
 
 impl SceneLights {
-    /** The textures a pixel reads: two for each stage, the sky and the shadows. */
-    pub const TEXTURES: u32 = 18;
     /** A light that shines farther than this can be a sun. */
     const SUN_RANGE: f32 = 10000.0;
 
@@ -83,7 +81,7 @@ impl SceneLights {
         shadows: &SunShadows,
     ) -> Self {
         let device = &context.device;
-        let maps = Self::binds_maps(context).then(|| {
+        let maps = Self::reads_maps(context).then(|| {
             let smooth = wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
@@ -167,13 +165,10 @@ impl SceneLights {
         }
     }
 
-    /** Whether the device can bind the textures of the scene beside those of the stages. */
-    pub fn binds_maps(context: &GpuContext) -> bool {
-        context
-            .device
-            .limits()
-            .max_sampled_textures_per_shader_stage
-            >= Self::TEXTURES
+    /** Whether the device can read the maps of the scene. The shaders of OpenGL cannot read the depth that shadow maps
+    are made of, but only compare with it. */
+    pub fn reads_maps(context: &GpuContext) -> bool {
+        !context.is_opengl()
     }
 
     /** What the scene shader has to know of the list, the grid and the maps. */

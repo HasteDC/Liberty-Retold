@@ -1,6 +1,5 @@
 
-// What the scene shader reads from textures of the whole scene. A device that cannot bind that many textures at once
-// uses scene_without_maps.wgsl instead.
+// What the scene shader reads from textures of the whole scene. OpenGL uses scene_without_maps.wgsl instead.
 
 override SKY_STEPS: f32;
 

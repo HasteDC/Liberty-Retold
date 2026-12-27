@@ -670,11 +670,9 @@ mod tool {
                         stage.color_operation = TextureOperation(24);
                         stage.color_argument1 = TextureArgument::Current;
                         stage.color_argument2 = TextureArgument::TextureFactor;
-                        stage.alpha_operation = TextureOperation::Disable;
-                        let stage = pipeline.stage(4);
-                        stage.color_operation = TextureOperation(19);
-                        stage.color_argument1 = TextureArgument::Current;
-                        stage.color_argument2 = TextureArgument::Diffuse;
+                        stage.alpha_operation = TextureOperation(19);
+                        stage.alpha_argument1 = TextureArgument::Current;
+                        stage.alpha_argument2 = TextureArgument::Diffuse;
                     }
                     self.draw("quad", PrimitiveType::TriangleList);
                 }

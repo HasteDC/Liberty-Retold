@@ -37,6 +37,10 @@ impl GpuContext {
         self.lost.load(Ordering::Relaxed)
     }
 
+    pub fn is_opengl(&self) -> bool {
+        self.adapter.get_info().backend == wgpu::Backend::Gl
+    }
+
     /** Whether the device can run compute shaders. */
     pub fn computes(&self) -> bool {
         let flags = self.adapter.get_downlevel_capabilities().flags;

@@ -186,7 +186,7 @@ impl FixedFunctionDevice {
         }
         for stage in 0..FixedFunctionConstants::STAGES as u32 {
             texture_entries.push(wgpu::BindGroupLayoutEntry {
-                binding: stage + 8,
+                binding: stage + FixedFunctionConstants::STAGES as u32,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -198,7 +198,7 @@ impl FixedFunctionDevice {
         }
         for stage in 0..FixedFunctionConstants::STAGES as u32 {
             texture_entries.push(wgpu::BindGroupLayoutEntry {
-                binding: stage + 16,
+                binding: stage + 2 * FixedFunctionConstants::STAGES as u32,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
@@ -222,7 +222,7 @@ impl FixedFunctionDevice {
                 (surroundings, shadows, lights)
             })
             .map(|(surroundings, shadows, lights)| SceneShading {
-                module: shader(if SceneLights::binds_maps(&context) {
+                module: shader(if SceneLights::reads_maps(&context) {
                     "Scene"
                 } else {
                     "SceneWithoutMaps"
@@ -467,12 +467,12 @@ impl FixedFunctionDevice {
             }
         }
         add(
-            12,
+            8,
             wgpu::VertexFormat::Float32x4,
             false,
             CopyValues::POSITION_AND_SHOWN,
         );
-        add(13, wgpu::VertexFormat::Float32x4, false, CopyValues::TURN);
+        add(9, wgpu::VertexFormat::Float32x4, false, CopyValues::TURN);
 
         self.layouts.insert(
             format,
@@ -943,13 +943,13 @@ impl FixedFunctionDevice {
                 .filter(|texture| texture.cube)
                 .map_or(&self.dummy_cube, |texture| &texture.view);
             entries.push(wgpu::BindGroupEntry {
-                binding: stage as u32 + 8,
+                binding: (stage + FixedFunctionConstants::STAGES) as u32,
                 resource: wgpu::BindingResource::TextureView(cube),
             });
         }
         for (stage, (_, sampler)) in samplers.iter().enumerate() {
             entries.push(wgpu::BindGroupEntry {
-                binding: stage as u32 + 16,
+                binding: (stage + 2 * FixedFunctionConstants::STAGES) as u32,
                 resource: wgpu::BindingResource::Sampler(sampler),
             });
         }

@@ -9,6 +9,7 @@ use liberty_platform::{FrameClock, Log, LogSeverity, PrimitiveType, VertexFormat
 
 use crate::bitmaps::Bitmaps;
 use crate::draw_tracer::{DrawTraceRef, DrawTracer};
+use crate::fixed_function::FixedFunctionConstants;
 use crate::fixed_function_state::FixedFunctionState;
 use crate::graphics_device::{ERROR_DEVICE_REMOVED, GraphicsDevice};
 use crate::graphics_settings::GraphicsSettings;
@@ -52,7 +53,7 @@ pub struct RenderPipeline {
 }
 
 impl RenderPipeline {
-    pub const STAGE_COUNT: usize = 8;
+    pub const STAGE_COUNT: usize = FixedFunctionConstants::STAGES;
 
     fn stop_resources(&mut self) {
         for buffer in self.vertex_buffers.iter() {

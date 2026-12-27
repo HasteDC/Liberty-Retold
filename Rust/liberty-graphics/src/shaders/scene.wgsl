@@ -10,24 +10,20 @@ struct SceneVertex {
     @location(3) texture1: vec4<f32>,
     @location(4) texture2: vec4<f32>,
     @location(5) texture3: vec4<f32>,
-    @location(6) texture4: vec4<f32>,
-    @location(7) texture5: vec4<f32>,
-    @location(8) texture6: vec4<f32>,
-    @location(9) texture7: vec4<f32>,
-    @location(10) fog: vec2<f32>,
-    @location(11) view_position: vec3<f32>,
-    @location(12) normal: vec4<f32>,
-    @location(13) model_position: vec4<f32>,
+    @location(6) fog: vec2<f32>,
+    @location(7) view_position: vec3<f32>,
+    @location(8) normal: vec4<f32>,
+    @location(9) model_position: vec4<f32>,
 };
 
 struct Surface {
     // Seen from the camera.
-    @location(11) view_position: vec3<f32>,
+    @location(7) view_position: vec3<f32>,
     // The direction, and the length the normal had at the vertices: a scaled object is lit by both.
-    @location(12) normal: vec4<f32>,
+    @location(8) normal: vec4<f32>,
     // In the space of the model, in metres.
     // In the space of the model, and how much of the copy shows.
-    @location(13) model_position: vec4<f32>,
+    @location(9) model_position: vec4<f32>,
 };
 
 // What the lights add up to at a point.
@@ -154,7 +150,6 @@ fn scene_vertex_main(input: VertexInput) -> SceneVertex {
     return SceneVertex(
         vertex.position, vertex.diffuse, vertex.specular,
         vertex.texture0, vertex.texture1, vertex.texture2, vertex.texture3,
-        vertex.texture4, vertex.texture5, vertex.texture6, vertex.texture7,
         vertex.fog, position, vec4<f32>(direction, select(size, 1.0, normalized)), vec4<f32>(input.position.xyz, input.place.w));
 }
 

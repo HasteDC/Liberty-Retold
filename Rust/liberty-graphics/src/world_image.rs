@@ -48,7 +48,7 @@ impl WorldImage {
     /** Whether the samples of a pixel have to be brought together before shaders can read it. wgpu cannot bind an image
     with several samples in OpenGL. */
     fn is_resolved(context: &GpuContext, anti_aliasing: AntiAliasing) -> bool {
-        anti_aliasing.samples() > 1 && context.adapter.get_info().backend == wgpu::Backend::Gl
+        anti_aliasing.samples() > 1 && context.is_opengl()
     }
 
     /** Makes the image for a frame of this size. */
