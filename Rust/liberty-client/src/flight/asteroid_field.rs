@@ -17,6 +17,7 @@ use crate::flight::CameraNebula;
 use crate::flight::ClientAsteroidAsteroidCube;
 use crate::flight::CurrentSystem;
 use crate::flight::DynamicAsteroidManager;
+use crate::flight::FarAsteroid;
 use crate::flight::FieldVertex;
 use crate::flight::NebulaView;
 use crate::flight::NebulaeNebula;
@@ -69,6 +70,9 @@ pub struct AsteroidField {
     blocks: RefCell<AsteroidBlocks>,
     /** How far the asteroids of a block reach from its centre. */
     block_radius: Cell<f32>,
+    /** The indices of the block with fewer faces, and how far those are beside the whole ones at most. */
+    far_indices: RefCell<Vec<u16>>,
+    far_error: Cell<f32>,
     pub indices: RefCell<Option<Vec<u16>>>,
     pub index_count: Cell<u32>,
     pub primitive_type: Cell<PrimitiveType>,
@@ -119,6 +123,8 @@ impl AsteroidField {
             vertex_buffer: RefCell::new(PipelineVertexBuffer::none()),
             blocks: RefCell::new(AsteroidBlocks::default()),
             block_radius: Cell::new(0.0),
+            far_indices: RefCell::new(Vec::new()),
+            far_error: Cell::new(0.0),
             indices: RefCell::new(None),
             index_count: Cell::new(0),
             primitive_type: Cell::new(PrimitiveType::default()),
@@ -391,6 +397,8 @@ impl AsteroidField {
 
         let mut vertices: Vec<FieldVertex> = Vec::new();
         let mut indices: Vec<u16> = Vec::new();
+        let mut far_indices: Vec<u16> = Vec::new();
+        let mut far_error = 0.0f32;
         let common_field = self.common_field.borrow().clone();
         if let Some(common_field) = common_field {
             let renderer = RenderHost::renderer();
@@ -452,7 +460,12 @@ impl AsteroidField {
                     vertex.normal = orientation * vertex.normal;
                     vertex.position += asteroid.position.get();
                 }
+                let far = FarAsteroid::new(&mesh_vertices, &mesh_indices);
+                let far_vertex = (base_vertex + mesh_vertices.len()) as u16;
+                far_indices.extend(far.indices.iter().map(|index| index + far_vertex));
+                far_error = far_error.max(far.error);
                 vertices.extend(mesh_vertices);
+                vertices.extend(far.vertices);
                 indices.extend(
                     mesh_indices
                         .iter()
@@ -475,6 +488,8 @@ impl AsteroidField {
             vertex_count,
         );
         self.index_count.set(indices.len() as u32);
+        *self.far_indices.borrow_mut() = far_indices;
+        self.far_error.set(far_error);
         self.blocks.borrow_mut().clear();
         self.block_radius.set(
             vertices
@@ -794,7 +809,11 @@ impl AsteroidField {
             -seen.z - radius < farthest
                 && camera.object_visibility(seen, radius) != Visibility::NotVisible
         };
-        let (mut solid, mut fading) = (Vec::new(), Vec::new());
+        // The size of a pixel one metre away. Fewer faces do from where they are less than that beside the whole ones.
+        let pixel = beside.x / (camera.pane().width() as f32 * 0.5);
+        let far = self.far_error.get() / pixel;
+        // Near and far ones that are whole, then those that fade.
+        let mut places: [Vec<CopyPlace>; 4] = Default::default();
         for block in blocks.seen(position, block_size, block_radius, is_seen) {
             let left = farthest + view.transform_point3(block.center).z;
             if left <= 0.0 || !is_seen(block.center, block_radius) {
@@ -806,14 +825,10 @@ impl AsteroidField {
                 turn: block.turn,
                 shown,
             };
-            if shown < 1.0 {
-                fading.push(place);
-            } else {
-                solid.push(place);
-            }
+            let is_far = place.position.length() > far;
+            places[usize::from(shown < 1.0) * 2 + usize::from(is_far)].push(place);
         }
-        fading.reverse();
-        if solid.is_empty() && fading.is_empty() {
+        if places.iter().all(Vec::is_empty) {
             return;
         }
 
@@ -848,8 +863,10 @@ impl AsteroidField {
         material.ambient = ambient.extend(material.ambient.w);
 
         if self.start_cubes() {
-            for (places, blends) in [(&solid, translucent), (&fading, true)] {
-                AsteroidRendering::set_lit_states(blends);
+            let (indices, far_indices) = (self.indices.borrow(), self.far_indices.borrow());
+            let near_indices = indices.as_deref().unwrap_or(&[]);
+            for (index, places) in places.iter().enumerate() {
+                AsteroidRendering::set_lit_states(translucent || index >= 2);
                 let mut pipeline = pipeline.borrow_mut();
                 pipeline.set_object_transform(
                     &view,
@@ -862,7 +879,11 @@ impl AsteroidField {
                     self.primitive_type.get(),
                     &self.vertex_buffer.borrow(),
                     self.vertex_description.borrow().vertex_count as u32,
-                    self.indices.borrow().as_deref().unwrap_or(&[]),
+                    if index % 2 == 1 {
+                        &far_indices
+                    } else {
+                        near_indices
+                    },
                     places,
                 );
             }
