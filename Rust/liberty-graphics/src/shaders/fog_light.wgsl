@@ -25,6 +25,9 @@ struct FogData {
 // How many places on the way of a look are asked for their light. Of 4 x 4 pixels each asks at others.
 const FOG_STEPS: u32 = 16u;
 const PATTERN: u32 = 4u;
+// How far beside a shadow the light comes from that fog scatters into it, as a share of the distance from what throws the
+// shadow. So it gets softer and thinner behind that, the sooner the smaller that is, and is gone in the end.
+const SPREAD: f32 = 0.1;
 // The most of its light that fog gets straight from the sun. The rest has been scattered often and comes from all sides, so that
 // no shadow is black.
 const MOST_SUNLIGHT: f32 = 0.75;
@@ -118,6 +121,30 @@ fn place_in_map(place: vec3<f32>, index: u32) -> vec3<f32> {
     return vec3<f32>(at, distances.y / (distances.y - distances.x) * (1.0 - distances.x / place.z));
 }
 
+// How much of the light of the sun reaches a place in the fog. It is given as the camera and as the sun see it, with the map
+// around it and a place on a disc, always another one.
+fn fog_reached(position: vec3<f32>, place: vec3<f32>, around: u32, beside: vec2<f32>) -> f32 {
+    let at = place_in_map(place, around);
+    let near = textureLoad(shadow_maps, vec2<i32>(at.xy * f32(textureDimensions(shadow_maps).x)), around, 0);
+    if (near >= at.z) {
+        return 1.0;
+    }
+    let distances = scene.shadows.distances[around];
+    let away = place.z - distances.x / (1.0 - near * (distances.y - distances.x) / distances.y);
+    let radius = away * SPREAD;
+    // It is dark where neither of two opposite places beside it sees the sun: nowhere at the edge of a shadow, and everywhere as
+    // deep inside as light is scattered.
+    var wide = around;
+    while (wide + 1u < scene.shadows.count && distance(position, vec3<f32>(0.0, 0.0, scene.shadows.distances[wide].z)) + radius > scene.shadows.maps[wide].w) {
+        wide++;
+    }
+    let seen = place_in_map(place, wide);
+    let offset = beside * radius / (2.0 * place.z * scene.shadows.maps[wide].z);
+    let one = textureSampleCompareLevel(shadow_maps, shadow_sampler, seen.xy + offset, wide, seen.z);
+    let other = textureSampleCompareLevel(shadow_maps, shadow_sampler, seen.xy - offset, wide, seen.z);
+    return max(one, other);
+}
+
 // How much of a short shadow lies on a place, which is seen from the sun.
 fn fog_short_shadow(place: vec3<f32>, around: u32) -> f32 {
     var layer = 0u;
@@ -143,7 +170,8 @@ fn fog_sunlit_pixel_main(input: ScreenVertex) -> @location(0) vec4<f32> {
     let seen = textureLoad(seen_distance, pixel, 0).r;
     let cell = pixel % PATTERN;
     let order = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-    let begin = (order[cell.y * PATTERN + cell.x] + 0.5) / f32(PATTERN * PATTERN);
+    let place_in_cell = order[cell.y * PATTERN + cell.x];
+    let begin = (place_in_cell + 0.5) / f32(PATTERN * PATTERN);
     let step_length = max(seen - fog.range.x, 0.0) / f32(FOG_STEPS);
     // The same way as the sun sees it.
     let from_sun = scene.shadows.sun_from_view[3].xyz;
@@ -159,8 +187,11 @@ fn fog_sunlit_pixel_main(input: ScreenVertex) -> @location(0) vec4<f32> {
             break;
         }
         let place = from_sun + look_from_sun * away;
-        let at = place_in_map(place, around);
-        var reaching = textureSampleCompareLevel(shadow_maps, shadow_sampler, at.xy, around, at.z);
+        // Neither the steps of a look nor the pixels beside each other look at places on one side or in one distance.
+        let ring = (u32(place_in_cell) + 5u * step) % (PATTERN * PATTERN);
+        let turn = 6.28318 * fract(0.61803 * place_in_cell + 0.41421 * f32(step));
+        let beside = sqrt((f32(ring) + 0.5) / f32(PATTERN * PATTERN)) * vec2<f32>(cos(turn), sin(turn));
+        var reaching = fog_reached(look * away, place, around, beside);
         if (scene.shadows.short.y > 0.0 && reaching > 0.0) {
             reaching *= 1.0 - scene.shadows.short.y * fog_short_shadow(place, around);
         }
