@@ -107,7 +107,7 @@ impl CommonAsteroids {
     }
     /** Spreads each bit of a number over all others. Blocks beside each other have numbers that hardly differ, and
     without this they are filled and empty in stripes. */
-    fn scatter(mut value: u32) -> u32 {
+    pub fn scatter(mut value: u32) -> u32 {
         value = (value ^ (value >> 16)).wrapping_mul(0x85EBCA6B);
         value = (value ^ (value >> 13)).wrapping_mul(0xC2B2AE35);
         value ^ (value >> 16)

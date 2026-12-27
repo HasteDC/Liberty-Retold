@@ -13,6 +13,7 @@ use crate::flight::AsteroidBlock;
 use crate::flight::AsteroidBlocks;
 use crate::flight::AsteroidFields;
 use crate::flight::AsteroidRendering;
+use crate::flight::AsteroidThinning;
 use crate::flight::CameraNebula;
 use crate::flight::ClientAsteroidAsteroidCube;
 use crate::flight::CurrentSystem;
@@ -62,6 +63,7 @@ pub struct AsteroidField {
     pub cube_size: Cell<i32>,
     pub fill_distance: Cell<i32>,
     pub empty_cube_frequency: Cell<f32>,
+    pub thinning: Cell<Option<AsteroidThinning>>,
     pub loaded: Cell<bool>,
     pub vertex_description: RefCell<VertexBufferDescription>,
     pub material: RefCell<Option<Rc<dyn MaterialBase>>>,
@@ -116,6 +118,7 @@ impl AsteroidField {
             cube_size: Cell::new(400),
             fill_distance: Cell::new(1200),
             empty_cube_frequency: Cell::new(0.0),
+            thinning: Cell::new(None),
             loaded: Cell::new(false),
             vertex_description: RefCell::new(VertexBufferDescription::default()),
             material: RefCell::new(None),
@@ -195,6 +198,7 @@ impl AsteroidField {
         let path = DataFolder::path(file.unwrap_or(""));
         self.cube_size.set(250);
         self.empty_cube_frequency.set(0.0);
+        self.thinning.set(None);
         let mut lod = 0;
         self.max_alpha.set(1.0);
         self.has_band.set(false);
@@ -228,6 +232,11 @@ impl AsteroidField {
                         } else if ini.is_value("fill_dist") {
                             self.fill_distance
                                 .set(FloatConversion::float_to_int(ini.get_float(0)));
+                        } else if ini.is_value("thin_out") {
+                            self.thinning.set(Some(AsteroidThinning {
+                                start: ini.get_float(0),
+                                half: ini.get_float(1),
+                            }));
                         } else if ini.is_value("LOD") {
                             lod = FloatConversion::float_to_int(ini.get_float(0));
                         } else if ini.is_value("tint_field") {
@@ -777,6 +786,9 @@ impl AsteroidField {
         .then(|| AsteroidBlock {
             center,
             turn: Quat::from_mat3(&orientation),
+            reach: self.thinning.get().map_or(f32::INFINITY, |thinning| {
+                thinning.reach(CommonAsteroids::scatter(!cube_id))
+            }),
         })
     }
     pub fn draw_cubes(&self, camera: &Rc<dyn IRenderCamera>) {
@@ -815,18 +827,20 @@ impl AsteroidField {
         // Near and far ones that are whole, then those that fade.
         let mut places: [Vec<CopyPlace>; 4] = Default::default();
         for block in blocks.seen(position, block_size, block_radius, is_seen) {
-            let left = farthest + view.transform_point3(block.center).z;
+            let offset = block.center - position;
+            let distance = offset.length();
+            let left =
+                (farthest + view.transform_point3(block.center).z).min(block.reach - distance);
             if left <= 0.0 || !is_seen(block.center, block_radius) {
                 continue;
             }
             let shown = (left / (block_size * 0.5)).min(1.0);
             let place = CopyPlace {
-                position: block.center - position,
+                position: offset,
                 turn: block.turn,
                 shown,
             };
-            let is_far = place.position.length() > far;
-            places[usize::from(shown < 1.0) * 2 + usize::from(is_far)].push(place);
+            places[usize::from(shown < 1.0) * 2 + usize::from(distance > far)].push(place);
         }
         if places.iter().all(Vec::is_empty) {
             return;

@@ -7,6 +7,24 @@ use glam::{IVec3, Quat, Vec3};
 pub struct AsteroidBlock {
     pub center: Vec3,
     pub turn: Quat,
+    /** From how far away it is seen at most. */
+    pub reach: f32,
+}
+
+/** How a field thins out with distance. All of its blocks are seen up to `start`, and from there on half as many for
+each further `half`. */
+#[derive(Clone, Copy, Debug)]
+pub struct AsteroidThinning {
+    pub start: f32,
+    pub half: f32,
+}
+
+impl AsteroidThinning {
+    /** From how far away a block is seen, by a number that is different for each. */
+    pub fn reach(self, number: u32) -> f32 {
+        let share = (number as f32 / u32::MAX as f32).max(f32::MIN_POSITIVE);
+        self.start - share.log2() * self.half.max(0.0)
+    }
 }
 
 /** The filled blocks of an asteroid field around the camera, in groups that are found, drawn and forgotten as one. */
@@ -111,8 +129,9 @@ impl AsteroidBlocks {
 
 #[cfg(test)]
 mod tests {
-    use super::{AsteroidBlock, AsteroidBlocks};
+    use super::{AsteroidBlock, AsteroidBlocks, AsteroidThinning};
     use glam::{Quat, Vec3};
+    use liberty_game::common::CommonAsteroids;
 
     const SIZE: f32 = 400.0;
 
@@ -120,6 +139,7 @@ mod tests {
         Some(AsteroidBlock {
             center,
             turn: Quat::IDENTITY,
+            reach: f32::INFINITY,
         })
     }
 
@@ -130,6 +150,25 @@ mod tests {
             .collect();
         centers.sort_unstable();
         centers
+    }
+
+    #[test]
+    fn half_as_many_blocks_are_seen_with_each_step() {
+        let thinning = AsteroidThinning {
+            start: 2000.0,
+            half: 1500.0,
+        };
+        let reaches: Vec<f32> = (1..=100_000)
+            .map(|id| thinning.reach(CommonAsteroids::scatter(id)))
+            .collect();
+        let seen = |distance: f32| {
+            let count = reaches.iter().filter(|&&reach| reach > distance).count();
+            count as f32 / reaches.len() as f32
+        };
+        assert_eq!(seen(1999.0), 1.0);
+        for (step, share) in [(1.0, 0.5), (2.0, 0.25), (4.0, 0.0625)] {
+            assert!((seen(2000.0 + 1500.0 * step) - share).abs() < 0.01);
+        }
     }
 
     #[test]
