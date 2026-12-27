@@ -29,7 +29,8 @@ impl AsteroidBlocks {
         *self = Self::default();
     }
 
-    /** Finds the blocks that come into reach. `find` tells for the place of a block whether it is filled. */
+    /** Finds the blocks whose places come into reach. `find` tells for such a place whether a block is there, which may be
+    beside it by up to half of its size along each axis. */
     pub fn follow(
         &mut self,
         position: Vec3,
@@ -94,7 +95,7 @@ impl AsteroidBlocks {
         is_seen: impl Fn(Vec3, f32) -> bool,
     ) -> impl Iterator<Item = &AsteroidBlock> {
         let size = block_size * Self::SIDE as f32;
-        let radius = (size - block_size) * 0.5 * 3.0f32.sqrt() + block_radius;
+        let radius = size * 0.5 * 3.0f32.sqrt() + block_radius;
         let mut seen: Vec<(f32, &Vec<AsteroidBlock>)> = self
             .groups
             .iter()

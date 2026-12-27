@@ -22,7 +22,7 @@ use crate::common::SystemId;
 use crate::common::Universe;
 use crate::common::UniverseZone;
 use crate::common::ZoneShape;
-use glam::{EulerRot, Mat3, Vec3};
+use glam::{EulerRot, IVec3, Mat3, Vec3};
 use indexmap::IndexMap;
 use liberty_engine::scene::IInstanceHandler;
 use liberty_files::ini::IniReader;
@@ -105,6 +105,26 @@ impl CommonAsteroids {
     pub fn find(system: SystemId) -> Option<Rc<CommonAsteroidsAsteroidSystem>> {
         Self::system(system)
     }
+    /** Spreads each bit of a number over all others. Blocks beside each other have numbers that hardly differ, and
+    without this they are filled and empty in stripes. */
+    fn scatter(mut value: u32) -> u32 {
+        value = (value ^ (value >> 16)).wrapping_mul(0x85EBCA6B);
+        value = (value ^ (value >> 13)).wrapping_mul(0xC2B2AE35);
+        value ^ (value >> 16)
+    }
+    /** How far a cube is from its place in the grid, at most half its size along each axis. All cubes of a row are
+    moved along it by the same distance. So the gaps between cubes do not line up through the whole field, and those
+    that follow each other in a row do not come closer. */
+    pub fn compute_cube_shift(cube_position: Vec3, cube_size: i32) -> Vec3 {
+        let [x, y, z] = cube_position.to_array().map(Self::round_coordinate);
+        let share = |axis: u32, row: [i32; 2]| {
+            let number = row
+                .iter()
+                .fold(axis, |number, &place| Self::scatter(number) ^ place as u32);
+            Self::scatter(number) as f32 / u32::MAX as f32 - 0.5
+        };
+        Vec3::new(share(1, [y, z]), share(2, [z, x]), share(3, [x, y])) * cube_size as f32
+    }
     pub fn compute_cube_orientation(
         cube_id: u32,
         orientation: &mut Mat3,
@@ -112,7 +132,7 @@ impl CommonAsteroids {
         empty_frequency: f32,
     ) -> bool {
         let cube_random = Self::with_cube_random(|cell| cell.borrow().clone());
-        cube_random.set_seed(cube_id);
+        cube_random.set_seed(Self::scatter(cube_id));
         let mut skip = cube_random.next() >> 13;
         while skip > 0 {
             cube_random.next();
@@ -975,24 +995,32 @@ impl CommonAsteroidsAsteroidField {
         *self.changes.borrow_mut() = None;
     }
     pub fn populate_asteroids(&self, position: Vec3, direction: Vec3) {
-        let cube = self.closest_cube_position(position);
         let cube_size = self.cube_size.get() as f32;
         let max_distance_squared = (cube_size * 0.99) * (cube_size * 0.99);
-        let step = Vec3::select(
-            position.cmpgt(cube),
-            Vec3::splat(cube_size),
-            Vec3::splat(-cube_size),
-        );
-        for along_z in [0.0, 1.0] {
-            for along_y in [0.0, 1.0] {
-                for along_x in [0.0, 1.0] {
-                    let center = cube + step * Vec3::new(along_x, along_y, along_z);
-                    self.populate_asteroids_internal(position, center, max_distance_squared);
-                }
-            }
+        for cube in self.cubes_around(position) {
+            self.populate_asteroids_internal(position, cube, max_distance_squared);
         }
         let ahead = position + direction * cube_size * 1.25;
-        self.populate_asteroids_internal(position, self.closest_cube_position(ahead), 1000000.0);
+        let distance = |cube: &Vec3| ahead.distance_squared(self.shifted_cube_position(*cube));
+        let cube = self
+            .cubes_around(ahead)
+            .min_by(|first, second| distance(first).total_cmp(&distance(second)));
+        if let Some(cube) = cube {
+            self.populate_asteroids_internal(position, cube, 1000000.0);
+        }
+    }
+    /** The places in the grid of the cubes that may reach a position. */
+    fn cubes_around(&self, position: Vec3) -> impl Iterator<Item = Vec3> {
+        let closest = self.closest_cube_position(position);
+        let cube_size = self.cube_size.get();
+        (0..27).map(move |index| {
+            let step = IVec3::new(index % 3, index / 3 % 3, index / 9) - 1;
+            closest + (step * cube_size).as_vec3()
+        })
+    }
+    /** Where the cube of a place in the grid really is. */
+    pub fn shifted_cube_position(&self, cube_position: Vec3) -> Vec3 {
+        cube_position + CommonAsteroids::compute_cube_shift(cube_position, self.cube_size.get())
     }
     pub fn populate_asteroids_internal(
         &self,
@@ -1000,6 +1028,11 @@ impl CommonAsteroidsAsteroidField {
         cube_position: Vec3,
         max_distance_squared: f32,
     ) {
+        let cube_id = CommonAsteroids::compute_cube_id(cube_position);
+        let cube_position = self.shifted_cube_position(cube_position);
+        if cube_id == 0 || position.distance_squared(cube_position) >= max_distance_squared {
+            return;
+        }
         let mut populate = true;
         let mut frequency = self.empty_frequency.get();
         let exclusion_manager = self.exclusion_manager.borrow().clone();
@@ -1015,8 +1048,7 @@ impl CommonAsteroidsAsteroidField {
             }
         }
 
-        let cube_id = CommonAsteroids::compute_cube_id(cube_position);
-        if cube_id == 0 || !populate {
+        if !populate {
             return;
         }
         let found = self.cubes.borrow().get(cube_id);
@@ -1024,14 +1056,11 @@ impl CommonAsteroidsAsteroidField {
             let state = found.get_state();
             if state != CommonAsteroidsCubeState::Created
                 && state != CommonAsteroidsCubeState::Alive
-                && position.distance_squared(cube_position) < max_distance_squared
             {
                 found.set_state(CommonAsteroidsCubeState::Alive);
                 found.time.set(0.0);
             }
-        } else if position.distance_squared(cube_position) < max_distance_squared
-            && self.get_immersion(cube_position) != 0.0
-        {
+        } else if self.get_immersion(cube_position) != 0.0 {
             let cube = CommonAsteroidsAsteroidCube::new(Some(self.rc()));
             self.cubes.borrow_mut().add(cube_id, cube.clone());
             cube.set_state(CommonAsteroidsCubeState::Created);
@@ -1142,7 +1171,8 @@ impl CommonAsteroidsAsteroidSystem {
             let direction = -object.get_orientation().z_axis;
             let mut count = 0;
             for field in fields.iter() {
-                if field.near_field(position) {
+                // As far as any of its cubes is asked for. How far the field is drawn does not matter here.
+                if field.near_field_fraction(position, 1000.0) > 0.0 {
                     count += 1;
                     field.populate_asteroids(position, direction);
                     if count >= 2 {
@@ -1208,5 +1238,103 @@ impl CommonAsteroidsCubeRandom {
         self.seed
             .set(self.seed.get().wrapping_mul(214013).wrapping_add(2531011));
         ((self.seed.get() >> 16) & 0x7FFF) as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommonAsteroids, CommonAsteroidsAsteroidField, CommonAsteroidsAxisRotations};
+    use glam::{Mat3, Vec3};
+
+    const SIDE: usize = 40;
+
+    /** Whether the cubes of a part of a field are filled, along x, y and z. */
+    fn filled(field: &CommonAsteroidsAsteroidField, empty_frequency: f32) -> Vec<bool> {
+        let rotations = CommonAsteroidsAxisRotations::new();
+        (0..SIDE.pow(3))
+            .map(|index| {
+                let place = [index % SIDE, index / SIDE % SIDE, index / SIDE.pow(2)];
+                let place = Vec3::from_array(place.map(|step| (step as f32 - 20.0) * 400.0 + 10.0));
+                CommonAsteroids::compute_cube_orientation(
+                    CommonAsteroids::compute_cube_id(field.closest_cube_position(place)),
+                    &mut Mat3::default(),
+                    &rotations,
+                    empty_frequency,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn as_many_cubes_are_empty_as_asked_for_and_without_a_pattern() {
+        let field = CommonAsteroidsAsteroidField::new();
+        field.set_cube_size(400);
+        for empty_frequency in [0.2, 0.5, 0.8] {
+            let filled = filled(&field, empty_frequency);
+            let share = |values: &mut dyn Iterator<Item = bool>| {
+                let (mut count, mut all) = (0, 0);
+                for value in values {
+                    count += u32::from(value);
+                    all += 1;
+                }
+                count as f32 / all as f32
+            };
+            let whole = share(&mut filled.iter().copied());
+            assert!((whole - (1.0 - empty_frequency)).abs() < 0.01, "{whole}");
+            // Filled cubes are not found more or less often some steps from another filled one.
+            for apart in 1..12 {
+                for along in [1, SIDE, SIDE * SIDE] {
+                    let pairs = (0..filled.len())
+                        .filter(|&index| index / along % SIDE + apart < SIDE && filled[index])
+                        .map(|index| filled[index + apart * along]);
+                    let beside = share(&mut pairs.into_iter());
+                    assert!((beside - whole).abs() < 0.03, "{beside} {whole}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cubes_in_a_row_keep_their_distance() {
+        let mut most = Vec3::ZERO;
+        for row in 0..1000 {
+            let cube = Vec3::new(
+                200.0,
+                row as f32 * 400.0 + 200.0,
+                row as f32 * -800.0 - 200.0,
+            );
+            let shift = CommonAsteroids::compute_cube_shift(cube, 400);
+            let next = CommonAsteroids::compute_cube_shift(cube + Vec3::X * 400.0, 400);
+            assert_eq!(shift.x, next.x);
+            assert!(shift.abs().max_element() <= 200.0);
+            most = most.max(shift.abs());
+        }
+        assert!(most.min_element() > 190.0, "{most}");
+    }
+
+    #[test]
+    fn every_cube_beside_a_ship_is_there() {
+        let field = CommonAsteroidsAsteroidField::new();
+        field.set_cube_size(400);
+        field.empty_frequency.set(0.0);
+        for step in 0..50 {
+            let position = Vec3::new(
+                step as f32 * 937.0,
+                step as f32 * -411.0,
+                step as f32 * 73.0,
+            );
+            field.populate_asteroids(position, Vec3::X);
+            let closest = field.closest_cube_position(position);
+            for index in 0..125 {
+                let place = [index % 5, index / 5 % 5, index / 25];
+                let cube = closest + Vec3::from_array(place.map(|step| (step - 2) as f32 * 400.0));
+                let distance = field.shifted_cube_position(cube).distance(position);
+                let id = CommonAsteroids::compute_cube_id(cube);
+                assert!(
+                    distance > 395.0 || field.find_cube(id).is_some(),
+                    "{distance}"
+                );
+            }
+        }
     }
 }

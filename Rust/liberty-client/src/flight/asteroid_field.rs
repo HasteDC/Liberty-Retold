@@ -732,8 +732,9 @@ impl AsteroidField {
         common_field: &CommonAsteroidsAsteroidField,
         place: Vec3,
     ) -> Option<AsteroidBlock> {
-        let center = common_field.closest_cube_position(place);
-        let cube_id = CommonAsteroids::compute_cube_id(center);
+        let place = common_field.closest_cube_position(place);
+        let cube_id = CommonAsteroids::compute_cube_id(place);
+        let center = common_field.shifted_cube_position(place);
         let is_inside = self.required_zone().get_immersion(center) > 0.001;
         if !is_inside || cube_id == 0 {
             return None;
@@ -779,7 +780,7 @@ impl AsteroidField {
         let mut blocks = self.blocks.borrow_mut();
         blocks.follow(
             position,
-            farthest * beside.extend(1.0).length(),
+            farthest * beside.extend(1.0).length() + block_size,
             block_size,
             EngineCameraBase::from_render_camera(camera)
                 .engine_camera_base()
