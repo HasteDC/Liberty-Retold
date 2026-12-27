@@ -40,8 +40,9 @@ pub struct AsteroidBlocks {
 impl AsteroidBlocks {
     /** The number of blocks along each side of a group. */
     const SIDE: i32 = 4;
-    /** So many groups are found in a frame, but after a jump all of them. */
-    const AT_ONCE: usize = 16;
+    /** This part of the missing groups is found in a frame. The blocks around the place where one enters a system are
+    found while it loads, so in flight it is only what comes into reach. */
+    const SHARE_AT_ONCE: usize = 60;
 
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -59,6 +60,8 @@ impl AsteroidBlocks {
     ) {
         let size = block_size * Self::SIDE as f32;
         let here = (position / size).floor().as_ivec3();
+        // A camera that zooms in will zoom out again.
+        let reach = self.around.map_or(reach, |(_, known)| known.max(reach));
         if self.around != Some((here, reach)) {
             self.around = Some((here, reach));
             // The camera may be anywhere in its group.
@@ -82,10 +85,11 @@ impl AsteroidBlocks {
             self.missing
                 .sort_by_key(|&group| std::cmp::Reverse((group - here).length_squared()));
         }
-        let count = if jumped {
+        // A jump to a place that was made ready before is not one here.
+        let count = if jumped && self.missing.len() > self.groups.len() {
             self.missing.len()
         } else {
-            self.missing.len().min(Self::AT_ONCE)
+            self.missing.len().div_ceil(Self::SHARE_AT_ONCE)
         };
         for group in self.missing.drain(self.missing.len() - count..).rev() {
             let blocks = (0..Self::SIDE.pow(3))
@@ -194,6 +198,20 @@ mod tests {
     }
 
     #[test]
+    fn a_place_made_ready_is_left_little_by_little() {
+        let mut blocks = AsteroidBlocks::default();
+        blocks.follow(Vec3::ZERO, 8000.0, SIZE, true, every_block);
+        let known = centers(&blocks).len();
+        assert!(known > 20_000);
+        // Next to it, even if the camera got there by a jump.
+        blocks.follow(Vec3::X * 2000.0, 8000.0, SIZE, true, every_block);
+        assert!(!blocks.missing.is_empty() && centers(&blocks).len() < known);
+        // Somewhere else.
+        blocks.follow(Vec3::X * 100_000.0, 8000.0, SIZE, true, every_block);
+        assert!(blocks.missing.is_empty() && centers(&blocks).len() == known);
+    }
+
+    #[test]
     fn flying_finds_the_same_as_jumping() {
         let (mut flown, mut jumped) = (AsteroidBlocks::default(), AsteroidBlocks::default());
         for step in 0..200 {
@@ -202,6 +220,18 @@ mod tests {
         }
         let position = Vec3::new(199.0 * 60.0, 199.0 * -25.0, 0.0);
         jumped.follow(position, 1500.0, SIZE, true, every_block);
+        // Only the farthest are still to be found.
+        let near = |blocks: &AsteroidBlocks| {
+            let mut near = centers(blocks);
+            near.retain(|&center| {
+                Vec3::from(center.map(|it| it as f32)).distance(position) < 1500.0
+            });
+            near
+        };
+        assert_eq!(near(&flown), near(&jumped));
+        while !flown.missing.is_empty() {
+            flown.follow(position, 1500.0, SIZE, false, every_block);
+        }
         assert_eq!(centers(&flown), centers(&jumped));
     }
 }

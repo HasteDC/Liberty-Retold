@@ -23,7 +23,7 @@ use crate::flight::FieldVertex;
 use crate::flight::NebulaView;
 use crate::flight::NebulaeNebula;
 use crate::flight::PieceGroup;
-use glam::{Affine3, Mat3, Quat, Vec3};
+use glam::{Affine3, Mat3, Quat, Vec2, Vec3};
 use indexmap::IndexMap;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::cameras::Visibility;
@@ -791,6 +791,34 @@ impl AsteroidField {
             }),
         })
     }
+    /** Finds blocks around a position: after a jump all of them, and else some of those that come into reach. */
+    fn find_blocks(
+        &self,
+        common_field: &CommonAsteroidsAsteroidField,
+        position: Vec3,
+        beside: Vec2,
+        jumped: bool,
+    ) {
+        let block_size = self.cube_size.get() as f32;
+        // The distance is meant along the view, so it is longer toward the corners of the screen.
+        let farthest = self.scaled_fill_distance() * beside.extend(1.0).length();
+        self.blocks.borrow_mut().follow(
+            position,
+            farthest + block_size,
+            block_size,
+            jumped,
+            |place| self.find_block(common_field, place),
+        );
+    }
+    /** Finds all blocks this camera will need when it gets to a position, while a system loads. */
+    pub fn prepare(&self, camera: &Rc<dyn IRenderCamera>, position: Vec3) {
+        let common_field = self.common_field.borrow().clone();
+        if let Some(common_field) =
+            common_field.filter(|field| !self.test_placement.get() && field.near_field(position))
+        {
+            self.find_blocks(&common_field, position, camera.seen_beside(), true);
+        }
+    }
     pub fn draw_cubes(&self, camera: &Rc<dyn IRenderCamera>) {
         let common_field = self.common_field.borrow().clone();
         let Some(common_field) = common_field.filter(|_| !self.test_placement.get()) else {
@@ -801,20 +829,14 @@ impl AsteroidField {
         let view = camera.inverse_transform();
         let block_size = self.cube_size.get() as f32;
         let block_radius = self.block_radius.get();
-        // The distance is meant along the view, so it is longer toward the corners of the screen.
         let farthest = self.scaled_fill_distance();
         let beside = camera.seen_beside();
-        let mut blocks = self.blocks.borrow_mut();
-        blocks.follow(
-            position,
-            farthest * beside.extend(1.0).length() + block_size,
-            block_size,
-            EngineCameraBase::from_render_camera(camera)
-                .engine_camera_base()
-                .cut
-                .get(),
-            |place| self.find_block(&common_field, place),
-        );
+        let jumped = EngineCameraBase::from_render_camera(camera)
+            .engine_camera_base()
+            .cut
+            .get();
+        self.find_blocks(&common_field, position, beside, jumped);
+        let blocks = self.blocks.borrow();
 
         let is_seen = |center: Vec3, radius: f32| {
             let seen = view.transform_point3(center);
@@ -931,6 +953,7 @@ impl AsteroidField {
     }
     pub fn set_detail(&self, detail: f32) {
         self.detail_scale.set((1.0 - detail) * 0.65 + detail);
+        self.blocks.borrow_mut().clear();
         let common_field = self.common_field.borrow().clone();
         if let Some(common_field) = common_field.filter(|_| self.loaded.get()) {
             common_field

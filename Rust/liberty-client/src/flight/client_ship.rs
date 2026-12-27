@@ -378,6 +378,8 @@ impl ClientShip {
             jump_effect.arrival_position.set(position);
             jump_effect.arrival_orientation.set(orientation);
             Space::set_camera_cut();
+            // Only the tunnel is seen until it ends.
+            Space::prepare_arrival(position);
             return;
         }
 
@@ -399,6 +401,7 @@ impl ClientShip {
     pub fn arrive_from_airlock(&self, position: Vec3, orientation: Mat3) {
         self.common_ship().airlock_in(position, orientation);
         if self.is_player_ship() {
+            Space::prepare_arrival(position);
             Space::end_docking();
             Self::set_control_exclusion(&self.common_ship(), ControlExclusion::none());
         }

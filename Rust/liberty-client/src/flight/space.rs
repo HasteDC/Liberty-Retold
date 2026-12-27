@@ -26,6 +26,7 @@ use crate::common::OpenGl;
 use crate::common::ScreenFade;
 use crate::common::Sound;
 use crate::common::SoundPersistence;
+use crate::flight::AsteroidFields;
 use crate::flight::ClientFuseDatabase;
 use crate::flight::ClientGameObject;
 use crate::flight::ClientObjectCast;
@@ -301,6 +302,13 @@ impl Space {
             );
         }
         space.docking.fade_out(time);
+    }
+    /** Gets the system that was just loaded ready to be seen from a position. */
+    pub fn prepare_arrival(position: Vec3) {
+        if let Some(camera) = Self::instance().current_camera() {
+            let camera: Rc<dyn IRenderCamera> = camera;
+            AsteroidFields::prepare(&camera, position);
+        }
     }
     pub fn set_camera_cut() {
         let camera = Self::instance().camera.borrow().clone();
@@ -994,6 +1002,8 @@ impl SpaceSpaceEnvironment {
         if self.current_camera().is_none() {
             self.set_camera("player", None);
         }
+        Space::prepare_arrival(self.required_player().get_position());
+        LoadingProgress::refresh();
 
         LoginManager::wait_for_answer(
             &Space::ship_launched,

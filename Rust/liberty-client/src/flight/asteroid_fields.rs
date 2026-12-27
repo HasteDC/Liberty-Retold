@@ -2,6 +2,7 @@ use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::flight::AsteroidField;
 use crate::flight::Space;
+use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_game::common::Universe;
 use liberty_game::common::ZoneShape;
@@ -57,6 +58,15 @@ impl AsteroidFields {
         if ClientConfig::is_option_on(ConfigOption::Asteroids) {
             for asteroid_field in Self::all() {
                 asteroid_field.update(camera, delta_time);
+            }
+        }
+    }
+    /** Gets the fields ready for a camera that is about to be at a position. To be called while a system loads, for it
+    takes too long for a frame of the game. */
+    pub fn prepare(camera: &Rc<dyn IRenderCamera>, position: Vec3) {
+        if ClientConfig::is_option_on(ConfigOption::Asteroids) {
+            for asteroid_field in Self::all() {
+                asteroid_field.prepare(camera, position);
             }
         }
     }
