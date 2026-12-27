@@ -1015,7 +1015,7 @@ impl CommonAsteroidsAsteroidField {
         let cube_size = self.cube_size.get();
         (0..27).map(move |index| {
             let step = IVec3::new(index % 3, index / 3 % 3, index / 9) - 1;
-            closest + (step * cube_size).as_vec3()
+            self.closest_cube_position(closest + (step * cube_size).as_vec3())
         })
     }
     /** Where the cube of a place in the grid really is. */
@@ -1289,6 +1289,26 @@ mod tests {
                         .map(|index| filled[index + apart * along]);
                     let beside = share(&mut pairs.into_iter());
                     assert!((beside - whole).abs() < 0.03, "{beside} {whole}");
+                }
+            }
+        }
+    }
+
+    /** The grid is mirrored at zero, so that with an odd size its places are not everywhere one size apart. */
+    #[test]
+    fn cubes_around_a_position_are_those_of_the_grid() {
+        for cube_size in [275, 355, 400] {
+            let field = CommonAsteroidsAsteroidField::new();
+            field.set_cube_size(cube_size);
+            for position in [
+                Vec3::splat(10.0),
+                Vec3::splat(-10.0),
+                Vec3::new(500.0, -5.0, 90.0),
+            ] {
+                let cubes: Vec<Vec3> = field.cubes_around(position).collect();
+                for (index, cube) in cubes.iter().enumerate() {
+                    assert_eq!(*cube, field.closest_cube_position(*cube), "{cube_size}");
+                    assert!(!cubes[..index].contains(cube), "{cube_size}");
                 }
             }
         }
