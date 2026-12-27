@@ -52,6 +52,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::f32::consts::PI;
+use std::f32::consts::SQRT_2;
 use std::rc::Rc;
 use std::rc::Weak;
 
@@ -837,11 +838,16 @@ impl NebulaeNebula {
         let zone = self.required_zone();
         let center = zone.get_position();
         let local = view.inverse().transform_point3(center);
-        if camera.object_visibility(local, zone.get_radius()) < Visibility::PartiallyVisible {
+        let puffs = self.puffs.borrow().clone();
+        // They stick out of the zone, and are still seen when it is not any more.
+        let reach = puffs
+            .iter()
+            .map(|puff| puff.position.get().length() + puff.radius.get() * SQRT_2)
+            .fold(0.0, f32::max);
+        if camera.object_visibility(local, reach) < Visibility::PartiallyVisible {
             return;
         }
 
-        let puffs = self.puffs.borrow().clone();
         if self.sort_timer.get() > 1.15 {
             loop {
                 let mut swaps = 0;
@@ -903,10 +909,6 @@ impl NebulaeNebula {
             let mut intensity = puff_alpha;
             let position = center + puff.position.get();
             let offset = position - eye;
-            let depth = -view.inverse().transform_point3(position).z;
-            if depth <= 0.0 {
-                continue;
-            }
             if self.edge_fade || fade < 1.0 {
                 let cosine = puff.position.get().normalize().dot(look);
                 if self.edge_fade {
@@ -923,9 +925,8 @@ impl NebulaeNebula {
             let radius = puff.radius.get();
             let side = offset.cross(puff.up_direction.get()).normalize() * radius;
             let upward = side.cross(offset).normalize() * radius;
-            if depth < radius {
-                intensity *= depth / radius;
-            }
+            // It fades as the camera flies into it, but not as it turns away, for a part of it may be seen even so.
+            intensity *= (offset.length() / radius).min(1.0);
             let puff_shape = puff.shape.borrow().clone();
             let Some(puff_shape) =
                 puff_shape.filter(|_| intensity.partial_cmp(&0.01).is_none_or(Ordering::is_ge))
