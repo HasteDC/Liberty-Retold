@@ -914,7 +914,14 @@ impl AsteroidField {
         } else {
             diffuse
         };
-        let mut material = Material::default();
+        let surface = self.material.borrow().as_ref().map(|material| {
+            // The colours are those of the field, but it is still made of the same.
+            material.base().material.get().surface
+        });
+        let mut material = Material {
+            surface: surface.unwrap_or_default(),
+            ..Material::default()
+        };
         material.diffuse = diffuse.extend(max_alpha);
         material.ambient = ambient.extend(material.ambient.w);
 

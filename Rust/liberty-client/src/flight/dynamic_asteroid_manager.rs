@@ -413,7 +413,14 @@ impl DynamicAsteroidManager {
         };
 
         let mut translucent = false;
-        let mut material = Material::default();
+        let surface = self.material.borrow().as_ref().map(|material| {
+            // The colours are those of the field, but it is still made of the same.
+            material.base().material.get().surface
+        });
+        let mut material = Material {
+            surface: surface.unwrap_or_default(),
+            ..Material::default()
+        };
         material.diffuse = self.diffuse.get().extend(material.diffuse.w);
         if ClientConfig::is_option_on(ConfigOption::Lighting) {
             material.ambient = self.ambient.get().extend(material.ambient.w);
