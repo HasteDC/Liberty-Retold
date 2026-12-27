@@ -1,5 +1,5 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
-use crate::interop::GpuContext;
+use crate::interop::{GpuContext, next_resource_id};
 use crate::scene::{Bloom, FogLight};
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
@@ -9,6 +9,8 @@ the frame's own, but light brighter than white is kept until the image is brough
 pub(crate) struct WorldImage {
     pub color: wgpu::TextureView,
     pub depth: wgpu::TextureView,
+    /** The depth for shaders that read it, if they can. */
+    pub depth_group: Option<(u64, wgpu::BindGroup)>,
     /** Where the samples of each pixel are brought together, if shaders cannot read them one by one. */
     pub resolved: Option<wgpu::TextureView>,
     pub format: wgpu::TextureFormat,
@@ -53,6 +55,38 @@ impl WorldImage {
         anti_aliasing.samples() > 1 && context.is_opengl()
     }
 
+    /** Whether shaders of this device can read the depth of the world. In OpenGL they can only compare with it. */
+    pub fn reads_depth(context: &GpuContext) -> bool {
+        !context.is_opengl()
+    }
+
+    /** The depth in the form that shaders read. */
+    pub fn readable(depth: &wgpu::TextureView) -> wgpu::TextureView {
+        depth.texture().create_view(&wgpu::TextureViewDescriptor {
+            aspect: wgpu::TextureAspect::DepthOnly,
+            ..Default::default()
+        })
+    }
+
+    /** How shaders see the bind group of a depth with so many samples for each pixel. */
+    pub fn depth_layout(context: &GpuContext, samples: u32) -> wgpu::BindGroupLayout {
+        context
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("world depth"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: samples > 1,
+                    },
+                    count: None,
+                }],
+            })
+    }
+
     /** Makes the image for a frame of this size. */
     pub fn new(
         context: &GpuContext,
@@ -92,10 +126,23 @@ impl WorldImage {
         } else {
             (target("world", format, samples, read), None)
         };
-        let lights_fog = lighting == Lighting::Modern && FogLight::supported(context, format);
-        let depth_usage = if lights_fog { read } else { drawn };
+        let reads_depth = lighting == Lighting::Modern && Self::reads_depth(context);
+        let depth_usage = if reads_depth { read } else { drawn };
         let depth = target("world depth", DEPTH_FORMAT, samples, depth_usage);
-        let fog_light = lights_fog
+        let depth_group = reads_depth.then(|| {
+            let group = context
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("world depth"),
+                    layout: &Self::depth_layout(context, samples),
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&Self::readable(&depth)),
+                    }],
+                });
+            (next_resource_id(), group)
+        });
+        let fog_light = (reads_depth && FogLight::supported(context, format))
             .then(|| FogLight::new(context, &depth, format, [width, height], anti_aliasing))
             .flatten();
         // What the frame is made of, and how many samples its pixels have.
@@ -109,6 +156,7 @@ impl WorldImage {
         Some(WorldImage {
             color,
             depth,
+            depth_group,
             resolved,
             format,
             size,

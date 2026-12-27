@@ -559,6 +559,11 @@ impl GraphicsDevice {
         self.world.as_ref().filter(|_| self.in_modern_world())
     }
 
+    /** The depth of the world, if draws go into it and their shaders can read that. */
+    pub fn world_depth(&self) -> Option<&(u64, wgpu::BindGroup)> {
+        self.modern_world()?.depth_group.as_ref()
+    }
+
     pub fn end_world(&mut self) -> bool {
         if !std::mem::take(&mut self.world_bound) {
             return false;

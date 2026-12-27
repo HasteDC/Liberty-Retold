@@ -74,6 +74,8 @@ pub struct RingClouds {
 }
 
 impl RingClouds {
+    /** Over which share of its radius a cloud fades out before a hull. It is flat, but looks as deep as it is wide. */
+    const SOFTNESS: f32 = 0.4;
     fn with_drawn<R>(f: impl FnOnce(&RefCell<Vec<PipelineVertex>>) -> R) -> R {
         RING_CLOUDS_DRAWN.with(f)
     }
@@ -488,6 +490,7 @@ impl RingClouds {
             pipeline.set_texture(0, &texture);
             MaterialStates::modulate(pipeline.stage(0));
             MaterialStates::disable(pipeline.stage(1));
+            pipeline.states().softness = self.puff_radius.get() * Self::SOFTNESS;
             std::mem::replace(&mut pipeline.states().alpha_reference, 5)
         };
 
@@ -588,6 +591,7 @@ impl RingClouds {
         );
         Self::with_drawn(|cell| *cell.borrow_mut() = drawn);
         let states = pipeline.states();
+        states.softness = 0.0;
         states.alpha_function = CompareFunction::Greater;
         states.alpha_reference = alpha_reference;
         states.lighting = lighting;

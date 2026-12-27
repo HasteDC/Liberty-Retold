@@ -15,6 +15,7 @@ use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, next_resource_id};
 use crate::scene::{KeptDraw, ReplayKey, SceneLights, SunShadows, Surroundings};
 use crate::shaders::ShaderCode;
+use crate::world_image::WorldImage;
 use crate::{
     BlendFactor, BlendOperation, CompareFunction, CopyPlace, CullMode, FillMode, StencilOperation,
     TextureAddress, TextureFilter,
@@ -38,6 +39,7 @@ pub(crate) struct PipelineKey {
     pub depth_format: wgpu::TextureFormat,
     pub samples: u32,
     pub pixel_lighting: bool,
+    pub soft: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,6 +51,8 @@ pub(crate) struct OutputStates {
     pub viewport: Viewport,
     /** Whether the light is worked out for every pixel instead of every vertex. */
     pub pixel_lighting: bool,
+    /** Whether it fades out before what lies behind it. */
+    pub soft: bool,
 }
 
 #[derive(Clone)]
@@ -124,6 +128,10 @@ pub(crate) struct FixedFunctionDevice {
     constants_layout: wgpu::BindGroupLayout,
     textures_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
+    /** For draws that are soft, if the device can read the depth of the world. */
+    soft_module: Option<wgpu::ShaderModule>,
+    /** The depth of the world, for draws that are soft. */
+    pub world_depth: Option<(u64, wgpu::BindGroup)>,
     defaults: (u64, wgpu::Buffer),
     dummy_plane: wgpu::TextureView,
     dummy_cube: wgpu::TextureView,
@@ -153,6 +161,7 @@ impl FixedFunctionDevice {
             })
         };
         let module = shader("FixedFunction");
+        let soft_module = WorldImage::reads_depth(&context).then(|| shader("SoftFixedFunction"));
 
         let constant_entries: Vec<wgpu::BindGroupLayoutEntry> = (0..4)
             .map(|slot| wgpu::BindGroupLayoutEntry {
@@ -283,6 +292,8 @@ impl FixedFunctionDevice {
             constants_layout,
             textures_layout,
             pipeline_layout,
+            soft_module,
+            world_depth: None,
             defaults: (next_resource_id(), defaults),
             dummy_plane,
             dummy_cube,
@@ -831,6 +842,29 @@ impl FixedFunctionDevice {
         let buffers = self.layouts[&key.vertex_format].buffers();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
         let scene_constants = scene.map(|_| SceneLights::shader_constants(&self.context));
+        let soft = self
+            .soft_module
+            .as_ref()
+            .filter(|_| key.soft)
+            .map(|module| {
+                let depth_layout = WorldImage::depth_layout(&self.context, key.samples);
+                let layout = wgpu::PipelineLayoutDescriptor {
+                    label: Some("soft"),
+                    bind_group_layouts: &[
+                        Some(&self.constants_layout),
+                        Some(&self.textures_layout),
+                        Some(&depth_layout),
+                    ],
+                    immediate_size: 0,
+                };
+                let entry = if key.samples > 1 {
+                    "soft_samples_pixel_main"
+                } else {
+                    "soft_pixel_main"
+                };
+                let layout = self.context.device.create_pipeline_layout(&layout);
+                (module, layout, entry)
+            });
         let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
             Some(scene) => (
                 &scene.module,
@@ -839,13 +873,13 @@ impl FixedFunctionDevice {
                 "scene_pixel_main",
                 scene_constants.as_deref().unwrap_or_default(),
             ),
-            None => (
-                &self.module,
-                &self.pipeline_layout,
-                "vertex_main",
-                "pixel_main",
-                [].as_slice(),
-            ),
+            None => {
+                let (module, layout, entry) = match &soft {
+                    Some((module, layout, entry)) => (*module, layout, *entry),
+                    None => (&self.module, &self.pipeline_layout, "pixel_main"),
+                };
+                (module, layout, "vertex_main", entry, [].as_slice())
+            }
         };
         let strip = matches!(
             key.topology,
@@ -1042,6 +1076,7 @@ impl FixedFunctionDevice {
             depth_format: self.depth_format,
             samples,
             pixel_lighting: output.pixel_lighting,
+            soft: output.soft,
         };
         let pipeline_id = self.pipeline(key);
         let (constants_id, constant_offsets) = self.constants_binding();
@@ -1059,11 +1094,15 @@ impl FixedFunctionDevice {
             constants: (constants_id, constants),
             constant_offsets,
             textures: (*texture_id, textures),
-            lights: self
-                .scene
-                .as_ref()
-                .filter(|_| output.pixel_lighting)
-                .and_then(|scene| scene.lights.group()),
+            surroundings: if output.soft {
+                self.world_depth.as_ref().map(|(id, group)| (*id, group))
+            } else {
+                self.scene
+                    .as_ref()
+                    .filter(|_| output.pixel_lighting)
+                    .and_then(|scene| scene.lights.group())
+            },
+            reads_depth: output.soft,
             vertices,
             defaults: (self.defaults.0, &self.defaults.1, 0),
             indices,

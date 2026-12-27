@@ -20,4 +20,7 @@ pub(crate) struct PixelConstants {
     pub specular_enable: u32,
     pub no_texture: Vec4,
     pub point_filters: [u32; FixedFunctionConstants::STAGES],
+    pub softness: f32,
+    pub softens_color: u32,
+    pub padding: [u32; 2],
 }

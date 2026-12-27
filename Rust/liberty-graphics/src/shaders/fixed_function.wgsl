@@ -150,6 +150,9 @@ struct Stages {
     specular_enable: u32,
     no_texture: vec4<f32>,
     point_filters: vec4<u32>,
+    // Over how many metres it fades out before what lies behind it, and whether its colour does so instead of its alpha.
+    softness: f32,
+    softens_color: u32,
 };
 
 struct Draw {
@@ -528,6 +531,10 @@ var<private> texels: array<vec4<f32>, 4>;
 
 @fragment
 fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
+    return drawn_pixel(input);
+}
+
+fn drawn_pixel(input: PixelInput) -> vec4<f32> {
     sample_textures(input);
     return finished_pixel(textured_pixel(input), input);
 }

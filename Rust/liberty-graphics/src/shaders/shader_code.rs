@@ -27,6 +27,12 @@ impl ShaderCode {
                 include_str!("scene_without_maps.wgsl")
             ),
             "Particles" => include_str!("particles.wgsl"),
+            "SoftFixedFunction" => {
+                concat!(
+                    include_str!("fixed_function.wgsl"),
+                    include_str!("soft.wgsl")
+                )
+            }
             "Surroundings" => include_str!("surroundings.wgsl"),
             "Shadow" => include_str!("shadow.wgsl"),
             "Screen" => include_str!("screen.wgsl"),
@@ -54,6 +60,7 @@ mod tests {
             "SceneWithoutMaps",
             "Screen",
             "Shadow",
+            "SoftFixedFunction",
             "Surroundings",
             "World",
         ] {

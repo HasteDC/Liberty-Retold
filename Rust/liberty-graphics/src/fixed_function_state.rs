@@ -12,8 +12,9 @@ use crate::interop::{DrawCall, Viewport};
 use crate::scene::{PartLayout, ShadowConstants, ShadowReach, ShortShadows, SunShadows, SunlitFog};
 use crate::state_tables::StateTables;
 use crate::{
-    CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
-    PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates, TextureFilter,
+    BlendFactor, CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource,
+    PipelineLight, PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates,
+    TextureFilter,
 };
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
@@ -40,6 +41,7 @@ type LightingKey = (
 type PixelKey = (
     (u32, u32, u32, u32, u32, bool),
     (FogMode, FogMode, bool, bool, CompareFunction, u32, bool),
+    (u32, BlendFactor),
 );
 
 pub(crate) struct FixedFunctionState {
@@ -504,6 +506,14 @@ impl FixedFunctionState {
             self.prepare_listed_lights(device);
             self.choose_surface();
         }
+        let is_soft = self.render.softness > 0.0
+            && !self.output.pixel_lighting
+            && !self.render.z_write_enable;
+        let depth = device.world_depth().filter(|_| is_soft);
+        self.output.soft = depth.is_some();
+        if let Some(depth) = depth {
+            self.functions().world_depth = Some(depth.clone());
+        }
         if self.transforms_dirty {
             self.write_transforms();
             self.transforms_dirty = false;
@@ -649,6 +659,7 @@ impl FixedFunctionState {
                 states.alpha_reference,
                 states.specular_enable,
             ),
+            (states.softness.to_bits(), states.source_blend),
         )
     }
 
@@ -792,6 +803,8 @@ impl FixedFunctionState {
         constants.alpha_reference = self.render.alpha_reference;
         constants.specular_enable = if self.render.specular_enable { 1 } else { 0 };
         constants.no_texture = FixedFunctionConstants::NO_TEXTURE;
+        constants.softness = self.render.softness;
+        constants.softens_color = u32::from(self.render.source_blend != BlendFactor::SourceAlpha);
         for stage in 0..STAGE_COUNT {
             constants.point_filters[stage] = Self::point_filters(&self.stages[stage]);
         }

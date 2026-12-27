@@ -50,6 +50,9 @@ pub struct RenderStates {
     pub emissive_material_source: MaterialColorSource,
     pub color_write_enable: u32,
     pub blend_operation: BlendOperation,
+    /** Over how many metres a draw fades out before what lies behind it, or 0. For draws that do not write their depth, in
+    a modern world. */
+    pub softness: f32,
 }
 
 impl RenderStates {

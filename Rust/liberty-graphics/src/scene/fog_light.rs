@@ -86,6 +86,7 @@ impl FogLight {
             && GraphicsSettings::shadows() > 0
             && SceneLights::supported(context)
             && SceneLights::reads_maps(context)
+            && WorldImage::reads_depth(context)
     }
 
     /** For a world of this format and depth, and a frame of this size. */
@@ -116,10 +117,7 @@ impl FogLight {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let depth = depth.texture().create_view(&wgpu::TextureViewDescriptor {
-            aspect: wgpu::TextureAspect::DepthOnly,
-            ..Default::default()
-        });
+        let depth = WorldImage::readable(depth);
         let picture = |format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
