@@ -64,6 +64,8 @@ pub struct AsteroidField {
     pub fill_distance: Cell<i32>,
     pub empty_cube_frequency: Cell<f32>,
     pub thinning: Cell<Option<AsteroidThinning>>,
+    /** Over what distance asteroids come into view. If the file does not say, it is half a block, as in the original. */
+    pub fade_distance: Cell<Option<f32>>,
     pub loaded: Cell<bool>,
     pub vertex_description: RefCell<VertexBufferDescription>,
     pub material: RefCell<Option<Rc<dyn MaterialBase>>>,
@@ -119,6 +121,7 @@ impl AsteroidField {
             fill_distance: Cell::new(1200),
             empty_cube_frequency: Cell::new(0.0),
             thinning: Cell::new(None),
+            fade_distance: Cell::new(None),
             loaded: Cell::new(false),
             vertex_description: RefCell::new(VertexBufferDescription::default()),
             material: RefCell::new(None),
@@ -199,6 +202,7 @@ impl AsteroidField {
         self.cube_size.set(250);
         self.empty_cube_frequency.set(0.0);
         self.thinning.set(None);
+        self.fade_distance.set(None);
         let mut lod = 0;
         self.max_alpha.set(1.0);
         self.has_band.set(false);
@@ -232,6 +236,8 @@ impl AsteroidField {
                         } else if ini.is_value("fill_dist") {
                             self.fill_distance
                                 .set(FloatConversion::float_to_int(ini.get_float(0)));
+                        } else if ini.is_value("fade_dist") {
+                            self.fade_distance.set(Some(ini.get_float(0)));
                         } else if ini.is_value("thin_out") {
                             self.thinning.set(Some(AsteroidThinning {
                                 start: ini.get_float(0),
@@ -846,23 +852,37 @@ impl AsteroidField {
         // The size of a pixel one metre away. Fewer faces do from where they are less than that beside the whole ones.
         let pixel = beside.x / (camera.pane().width() as f32 * 0.5);
         let far = self.far_error.get() / pixel;
-        // Near and far ones that are whole, then those that fade.
+        let fade = self
+            .fade_distance
+            .get()
+            .unwrap_or(block_size * 0.5)
+            .max(1.0);
+        // Near and far ones that are whole, then far and near ones that fade.
         let mut places: [Vec<CopyPlace>; 4] = Default::default();
         for block in blocks.seen(position, block_size, block_radius, is_seen) {
             let offset = block.center - position;
             let distance = offset.length();
-            let left =
-                (farthest + view.transform_point3(block.center).z).min(block.reach - distance);
-            if left <= 0.0 || !is_seen(block.center, block_radius) {
+            // All of a field ends at the same distance, but a block that is left out from some distance on is whole up to
+            // there.
+            let left = farthest + view.transform_point3(block.center).z;
+            let shown = (left / fade).min(1.0 + (block.reach - distance) / fade);
+            if shown <= 0.0 || !is_seen(block.center, block_radius) {
                 continue;
             }
-            let shown = (left / (block_size * 0.5)).min(1.0);
             let place = CopyPlace {
                 position: offset,
                 turn: block.turn,
-                shown,
+                shown: shown.min(1.0),
             };
-            places[usize::from(shown < 1.0) * 2 + usize::from(distance > far)].push(place);
+            let is_far = usize::from(distance > far);
+            places[if shown < 1.0 { 3 - is_far } else { is_far }].push(place);
+        }
+        // One sees through those that fade, so the farthest have to come first.
+        for fading in &mut places[2..] {
+            fading.sort_unstable_by(|first, second| {
+                let distance = |place: &CopyPlace| place.position.length_squared();
+                distance(second).total_cmp(&distance(first))
+            });
         }
         if places.iter().all(Vec::is_empty) {
             return;
@@ -915,7 +935,7 @@ impl AsteroidField {
                     self.primitive_type.get(),
                     &self.vertex_buffer.borrow(),
                     self.vertex_description.borrow().vertex_count as u32,
-                    if index % 2 == 1 {
+                    if index == 1 || index == 2 {
                         &far_indices
                     } else {
                         near_indices
