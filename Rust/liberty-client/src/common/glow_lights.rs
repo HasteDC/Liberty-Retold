@@ -30,14 +30,14 @@ struct View {
 
 impl View {
     fn new(camera: &Rc<dyn IRenderCamera>) -> Self {
-        let [wide, high] = [camera.fov_x(), camera.fov_y()].map(|half| half.to_radians().tan());
+        let beside = camera.seen_beside();
         let orientation = camera.orientation();
         let away = [
             Vec3::Z,
-            Vec3::new(1.0, 0.0, wide),
-            Vec3::new(-1.0, 0.0, wide),
-            Vec3::new(0.0, 1.0, high),
-            Vec3::new(0.0, -1.0, high),
+            Vec3::new(1.0, 0.0, beside.x),
+            Vec3::new(-1.0, 0.0, beside.x),
+            Vec3::new(0.0, 1.0, beside.y),
+            Vec3::new(0.0, -1.0, beside.y),
         ];
         let to_scene = if RenderHost::pipeline().borrow().view_space_lights() {
             camera.inverse_transform()

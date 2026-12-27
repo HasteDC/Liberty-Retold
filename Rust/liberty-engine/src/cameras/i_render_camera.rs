@@ -14,6 +14,13 @@ pub trait IRenderCamera: IFxCamera {
 
     fn aspect(&self) -> f32;
 
+    /** How far to the side and how far up it sees for each metre ahead. `fov_x` leaves out what a screen adds that is
+    wider than the original ones. */
+    fn seen_beside(&self) -> Vec2 {
+        let high = self.fov_y().to_radians().tan();
+        Vec2::new(high * self.aspect(), high)
+    }
+
     fn horizontal_projection_constant(&self) -> f32;
 
     fn vertical_projection_constant(&self) -> f32;
