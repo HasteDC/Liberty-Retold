@@ -320,14 +320,15 @@ fn cone_share(light: LightData, to_light: vec3<f32>) -> f32 {
     return 1.0;
 }
 
-// The share of the light of the sun that gets past the planets. It is dusk near the edge of their shadow.
-fn passing_planets(position: vec3<f32>, to_light: vec3<f32>) -> f32 {
+// The share of the light of the sun that gets past the planets on its way of this length. It is dusk near the edge of their
+// shadow.
+fn passing_planets(position: vec3<f32>, to_light: vec3<f32>, distance: f32) -> f32 {
     var share = 1.0;
     for (var index = 0u; index < 2u; index++) {
         let planet = scene.shadows.planets[index];
         let offset = planet.xyz - position;
         let along = dot(offset, to_light);
-        if (along > 0.0) {
+        if (along > 0.0 && along < distance) {
             let beside = length(offset - to_light * along);
             share *= smoothstep(planet.w * 0.97, planet.w * 1.01, beside);
         }
@@ -342,9 +343,9 @@ fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: 
     var to_light = -light.direction.xyz;
     var facing = dot(normal, to_light);
     var reaching = 1.0;
+    let offset = light.position.xyz - position;
+    let distance = length(offset);
     if (kind != LIGHT_DIRECTIONAL || curve != 0u) {
-        let offset = light.position.xyz - position;
-        let distance = length(offset);
         let range = light.direction.w;
         if (distance > range * LIGHT_REACH) {
             return;
@@ -371,7 +372,7 @@ fn add_light(sum: ptr<function, Light>, light: LightData, energy: Light, curve: 
     (*sum).ambient += energy.ambient * reaching;
     if (facing > 0.0) {
         if (is_sun) {
-            reaching *= passing_planets(position, to_light) * sun_reaching(position, normal, facing);
+            reaching *= passing_planets(position, to_light, distance) * sun_reaching(position, normal, facing);
         }
         (*sum).diffuse += energy.diffuse * reaching * facing;
         if (gloss.highlights > 0.0) {
