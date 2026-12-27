@@ -986,12 +986,12 @@ mod tool {
                                         (part(index, 0.569_840) - 0.5) * depth * 1.3,
                                         -depth,
                                     ),
-                                    diffuse: Vec4::new(
+                                    diffuse: ListedLight::energy_of(Vec4::new(
                                         part(index, 0.31),
                                         part(index, 0.47),
                                         part(index, 0.73),
                                         1.0,
-                                    ),
+                                    )),
                                     range: 0.5 + 4.0 * part(index, 0.27),
                                     constant_attenuation: 1.0,
                                     ..Self::base_light()

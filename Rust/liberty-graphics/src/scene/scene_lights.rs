@@ -18,8 +18,6 @@ const SHADOW_MAPS: u32 = 8;
 const SHADOW_SAMPLER: u32 = 9;
 
 /** What colours are raised to for their energy, as in scene.wgsl. */
-const DISPLAY_GAMMA: f32 = 2.2;
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct ListedLightConstants {
@@ -300,12 +298,8 @@ impl SceneLights {
                     curves.len() - 1
                 }) + 1
             });
-            let mut light = LightConstants::new(&listed.light, view);
-            for color in [&mut light.ambient, &mut light.diffuse, &mut light.specular] {
-                *color = color.max(Vec4::ZERO).powf(DISPLAY_GAMMA);
-            }
             self.constants.push(ListedLightConstants {
-                light,
+                light: LightConstants::new(&listed.light, view),
                 group: listed.group as u32,
                 from_effect: listed.from_effect as u32,
                 curve: curve as u32,

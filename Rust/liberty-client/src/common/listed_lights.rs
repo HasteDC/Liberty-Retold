@@ -103,8 +103,12 @@ impl ListedLights {
             // Such a cone is turned to whatever it lights.
             values.r#type = LightType::Point;
         }
+        let mut light = pipeline_values(&values);
+        for color in [&mut light.ambient, &mut light.diffuse, &mut light.specular] {
+            *color = ListedLight::energy_of(*color);
+        }
         Some(ListedLight {
-            light: pipeline_values(&values),
+            light,
             group,
             from_effect: base.effect_owned.get(),
             curve,

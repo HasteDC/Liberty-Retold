@@ -1,10 +1,13 @@
 use std::rc::Rc;
 
+use glam::Vec4;
+
 use crate::Light;
 
 /** One of the lights of a scene, which are given to the pipeline together, and not for every object. */
 #[derive(Clone, Debug, Default)]
 pub struct ListedLight {
+    /** Its colours are energy, as `energy_of` makes them, and not as the display shows them. */
     pub light: Light,
     /** It shines on objects of the same group, or on all with `EVERY_GROUP`. */
     pub group: u8,
@@ -17,6 +20,11 @@ pub struct ListedLight {
 }
 
 impl ListedLight {
+    /** The energy of light that the display shows in this colour. */
+    pub fn energy_of(color: Vec4) -> Vec4 {
+        color.max(Vec4::ZERO).powf(2.2)
+    }
+
     pub const CURVE_STEPS: usize = 120;
 
     pub const EVERY_GROUP: u8 = u8::MAX;
