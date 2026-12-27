@@ -71,6 +71,9 @@ pub(crate) struct SceneLights {
 impl SceneLights {
     /** A light that shines farther than this can be a sun. */
     const SUN_RANGE: f32 = 10000.0;
+    /** If it is no closer than this. The lightning of a nebula is a light where the player is, from which no shadow falls
+    anyway. */
+    const SUN_DISTANCE: f32 = 1000.0;
 
     /** Whether the pixel shader of this device can read the buffers. */
     pub fn supported(context: &GpuContext) -> bool {
@@ -237,7 +240,11 @@ impl SceneLights {
             .lights
             .iter()
             .enumerate()
-            .filter(|(_, listed)| !listed.from_effect && listed.light.range > Self::SUN_RANGE)
+            .filter(|(_, listed)| {
+                !listed.from_effect
+                    && listed.light.range > Self::SUN_RANGE
+                    && listed.light.position.length() > Self::SUN_DISTANCE
+            })
             .map(|(index, listed)| {
                 let place = listed.light.position;
                 let was_it = self
