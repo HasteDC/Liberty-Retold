@@ -1,6 +1,6 @@
 use crate::common::EngineLightBase;
 use crate::common::ListedLights;
-use glam::Vec3;
+use glam::{Affine3, Vec3};
 use liberty_engine::cameras::IRenderCamera;
 use liberty_graphics::{Light, ListedLight};
 use liberty_platform::LightType;
@@ -34,7 +34,7 @@ impl GlowLights {
     and its light is not to flicker with each. */
     const SETTLING_SECONDS: f32 = 0.25;
     /** The most glows that light a scene. The ones that look largest and brightest are taken. */
-    const MOST: usize = 256;
+    const MOST: usize = 2048;
 
     fn reach(step: usize) -> f32 {
         let share = step as f32 / (Self::REACHES - 1) as f32;
@@ -76,11 +76,12 @@ impl GlowLights {
     }
 
     fn light(glow: &FxGlow, camera: &Rc<dyn IRenderCamera>) -> ListedLight {
-        let position = if RenderHost::pipeline().borrow().view_space_lights() {
-            camera.inverse_transform().transform_point3(glow.position)
+        let to_scene = if RenderHost::pipeline().borrow().view_space_lights() {
+            camera.inverse_transform()
         } else {
-            glow.position
+            Affine3::IDENTITY
         };
+        let position = to_scene.transform_point3(glow.position);
         let brightest = glow.energy.max_element();
         let fading_in = ((brightest - Self::FAINTEST) / Self::FAINTEST).clamp(0.0, 1.0);
         let energy = glow.energy * (Self::STRENGTH * fading_in);
@@ -91,13 +92,23 @@ impl GlowLights {
             .find(|step| Self::reach(*step) >= radii)
             .unwrap_or(Self::REACHES - 1);
         let mut light = Light {
-            r#type: LightType::Point,
+            r#type: match glow.cone {
+                Some(_) => LightType::Spot,
+                None => LightType::Point,
+            },
             diffuse: energy.powf(1.0 / 2.2).extend(1.0),
             range: glow.radius * Self::reach(step),
             constant_attenuation: 1.0,
             ..Light::default()
         };
         EngineLightBase::set_pipeline_vector(&mut light.position, position);
+        if let Some(cone) = glow.cone {
+            let direction = to_scene.transform_vector3(cone.direction);
+            EngineLightBase::set_pipeline_vector(&mut light.direction, direction);
+            light.theta = 2.0 * cone.full.acos();
+            light.phi = 2.0 * cone.none.acos();
+            light.falloff = 1.0;
+        }
         ListedLight {
             light,
             group: ListedLight::EVERY_GROUP,
@@ -134,6 +145,7 @@ impl GlowLights {
             position: last.position.lerp(new.position, share),
             energy: last.energy.lerp(new.energy, share),
             radius: last.radius + (new.radius - last.radius) * share,
+            cone: new.cone,
         };
         (mixed.energy.max_element() > Self::FAINTEST * 0.1).then_some(mixed)
     }

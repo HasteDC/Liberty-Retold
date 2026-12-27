@@ -2,6 +2,7 @@ use crate::ClientConfig;
 use crate::ConfigOption;
 use crate::common::ArchetypeClientLight;
 use crate::common::GlCapability;
+use crate::common::GlowLights;
 use crate::common::ModelLoader;
 use crate::common::OpenGl;
 use crate::common::PrimitiveMode;
@@ -13,6 +14,7 @@ use liberty_graphics::BlendFactor;
 use liberty_graphics::CompareFunction;
 use liberty_graphics::textures::TextureLease;
 use liberty_platform::DacomCrc;
+use liberty_rendering::alchemy::{FxGlow, GlowCone};
 use liberty_rendering::interop::RenderHost;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -162,12 +164,27 @@ impl LightBulb {
         }
         OpenGl::end();
 
+        for light in bulbs {
+            GlowLights::remember(Some(light.glow()));
+        }
+
         OpenGl::depth_function(CompareFunction::Less);
         OpenGl::enable(GlCapability::DepthTest);
         OpenGl::depth_mask(true);
         OpenGl::enable(GlCapability::CullFace);
         OpenGl::enable(GlCapability::Blend);
         OpenGl::blend_function(BlendFactor::SourceAlpha, BlendFactor::InverseSourceAlpha);
+    }
+    /** The light it casts. */
+    fn glow(&self) -> FxGlow {
+        let transform = self.transform.get();
+        let cone = GlowCone::of_flare(transform.matrix3, self.cone_min, self.cone_max);
+        FxGlow::of_lamp(
+            transform.translation,
+            self.glow_color.get(),
+            self.glow_size,
+            cone,
+        )
     }
     pub fn draw_billboard(center: Vec3, right: Vec3, upward: Vec3) {
         OpenGl::tex_coord2f(0.0, 0.0);

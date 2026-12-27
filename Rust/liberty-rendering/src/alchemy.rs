@@ -109,7 +109,7 @@ pub use fx_blend_pair::FxBlendPair;
 pub use fx_effect::{FxEffect, FxEffectRef};
 pub use fx_effect_archetype::FxEffectArchetype;
 pub use fx_effect_library::FxEffectLibrary;
-pub use fx_glow::FxGlow;
+pub use fx_glow::{FxGlow, GlowCone};
 pub use fx_node::{FxNode, FxNodeRef};
 pub use fx_node_library::FxNodeLibrary;
 pub use fx_node_reference::FxNodeReference;

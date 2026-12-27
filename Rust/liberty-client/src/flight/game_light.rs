@@ -7,6 +7,7 @@ use crate::common::engine_light_delete;
 use crate::common::engine_light_disable;
 use crate::common::engine_light_enable;
 use crate::flight::EffectSystem;
+use crate::flight::FlashLight;
 use crate::flight::GameLightAnimation;
 use crate::flight::GameLightList;
 use crate::flight::LightAnimationsAnimation;
@@ -164,6 +165,9 @@ impl GameLightBase {
     }
     /** Lists the lights of the system, which its objects are then drawn with. */
     pub fn list_lights(camera: &Rc<dyn IRenderCamera>) {
+        if !ListedLights::are_used() {
+            return;
+        }
         let mut lights: Vec<Rc<dyn GameLight>> = Vec::new();
         let mut light = None;
         while Self::lights().traverse(&mut light) {
@@ -178,7 +182,9 @@ impl GameLightBase {
         GAME_LIGHT_AMBIENT.set(ambient);
         ListedLights::give(
             lights.into_iter().map(|light| (light as _, 0)),
-            EffectSystem::glows().into_iter(),
+            EffectSystem::glows()
+                .into_iter()
+                .chain(FlashLight::glows(camera)),
             camera,
         );
     }

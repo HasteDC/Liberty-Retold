@@ -14,6 +14,7 @@ use crate::flight::Effect;
 use crate::flight::EffectBase;
 use crate::flight::EffectType;
 use crate::flight::HeadLight;
+use crate::flight::NearObjects;
 use crate::flight::SpaceRandom;
 use crate::flight::effect_delete;
 use crate::flight::game_light::GameLight;
@@ -25,6 +26,8 @@ use liberty_graphics::PipelineTexture;
 use liberty_graphics::TextureFilter;
 use liberty_platform::FloatConversion;
 use liberty_platform::Log;
+use liberty_rendering::alchemy::{FxGlow, GlowCone};
+use std::any::Any;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -163,6 +166,46 @@ impl FlashLight {
             equipment.bulb_size.get(),
             equipment.glow_size.get(),
         );
+    }
+    /** The light it casts, where it is now. */
+    fn glow(&self) -> Option<FxGlow> {
+        // One with a light of the game has no need for another.
+        if !ClientConfig::is_option_on(ConfigOption::FlashLights) || self.light.borrow().is_some() {
+            return None;
+        }
+        let equipment = self.equipment();
+        let world = self.get_world_transform();
+        Some(FxGlow::of_lamp(
+            world.translation,
+            equipment.glow_color.get() * self.intensity.get(),
+            equipment.glow_size.get(),
+            GlowCone::of_flare(
+                world.matrix3,
+                equipment.flare_cone_min.get(),
+                equipment.flare_cone_max.get(),
+            ),
+        ))
+    }
+    /** The glows of all lamps around the player. */
+    pub fn glows(camera: &Rc<dyn IRenderCamera>) -> Vec<FxGlow> {
+        let mut glows = Vec::new();
+        for object in NearObjects::solars(camera)
+            .into_iter()
+            .chain(NearObjects::ships())
+        {
+            if !NearObjects::is_shown(&object) {
+                continue;
+            }
+            for instance in &*object.client_game_object_base().effects.instances.borrow() {
+                let effect: Option<Rc<dyn Any>> = match &*instance.effect.borrow() {
+                    Some(effect) if instance.alive() => Some(effect.clone()),
+                    _ => None,
+                };
+                let lamp = effect.and_then(|effect| effect.downcast::<FlashLight>().ok());
+                glows.extend(lamp.and_then(|lamp| lamp.glow()));
+            }
+        }
+        glows
     }
     fn add_flare(
         &self,

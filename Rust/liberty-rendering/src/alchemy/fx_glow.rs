@@ -1,10 +1,31 @@
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 use liberty_graphics::TextureGlow;
 
 /** What colours are raised to for their energy. */
 const DISPLAY_GAMMA: f32 = 2.2;
 
-/** The light that an effect casts on what is around it, as if from one glowing disc. */
+/** Where a light can be seen from, and so where it shines. */
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlowCone {
+    pub direction: Vec3,
+    /** The cosines of the angles to the direction up to which it shines fully, and from which on it does not. */
+    pub full: f32,
+    pub none: f32,
+}
+
+impl GlowCone {
+    /** The cone of a flare that is seen by who looks along the z axis of its orientation. None if it is seen from all
+    around. */
+    pub fn of_flare(orientation: Mat3, full: f32, none: f32) -> Option<Self> {
+        (full > none).then(|| Self {
+            direction: -orientation.z_axis,
+            full,
+            none,
+        })
+    }
+}
+
+/** The light that an effect or a lamp casts on what is around it, as if from one glowing disc. */
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FxGlow {
     /** Where the middle of the light is, in the world. */
@@ -12,6 +33,25 @@ pub struct FxGlow {
     /** How much energy the disc gives off for its size, where 1 is white. */
     pub energy: Vec3,
     pub radius: f32,
+    /** None if it shines all around. */
+    pub cone: Option<GlowCone>,
+}
+
+impl FxGlow {
+    /** How much wider than what glows around it a lamp is taken to be. */
+    const LAMP_WIDTH: f32 = 2.0;
+
+    /** The glow of a lamp, given by the colour and the radius of what glows around it. That is drawn once and no brighter
+    than white, but the lamp would be, so it shines as if it were white and wider. A lamp is mostly fixed to a wall,
+    and lights it from the middle of what glows before the wall. */
+    pub fn of_lamp(position: Vec3, color: Vec3, radius: f32, cone: Option<GlowCone>) -> Self {
+        Self {
+            position: position + cone.map_or(Vec3::ZERO, |cone| cone.direction * radius),
+            energy: color.clamp(Vec3::ZERO, Vec3::ONE).powf(DISPLAY_GAMMA),
+            radius: radius * Self::LAMP_WIDTH,
+            cone,
+        }
+    }
 }
 
 /** Adds up the light of glowing sprites. Sprites on top of each other add their colours, as they are drawn, so that
@@ -71,6 +111,7 @@ impl FxGlowSum {
             position,
             energy: energy / (1.0 + brightest / Self::MOST_ENERGY),
             radius: square.sqrt(),
+            cone: None,
         })
     }
 }
