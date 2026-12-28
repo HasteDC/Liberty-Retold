@@ -3,14 +3,12 @@ use glam::{Mat4, Vec3, Vec4};
 use liberty_platform::LightType;
 
 use crate::AntiAliasing;
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder, Viewport};
 use crate::scene::{LightSource, ListedLight, SceneLights};
 use crate::shaders::ShaderCode;
 use crate::world_image::WorldImage;
 
 const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
-const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 const GLOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /** The places of the bind groups of the scene and of the fog, as in the shaders. */
 const SCENE_GROUP: u32 = 2;
@@ -30,37 +28,53 @@ pub struct SunlitFog {
     pub sunlight: f32,
 }
 
+/** What a place in a picture of this size, from 0 to 1, is multiplied with, and what is added, for its direction from the camera
+at a distance of 1. The viewport is what the projection shows. */
+pub(super) fn looks_of(projection: Mat4, viewport: &Viewport, size: [f32; 2]) -> Vec4 {
+    let (wide, high) = (projection.x_axis.x.recip(), projection.y_axis.y.recip());
+    let across = 2.0 * size[0] / viewport.width;
+    let down = 2.0 * size[1] / viewport.height;
+    let left = 2.0 * viewport.top_left_x / viewport.width + 1.0;
+    let top = 2.0 * viewport.top_left_y / viewport.height + 1.0;
+    Vec4::new(wide * across, -high * down, -wide * left, high * top)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct FogConstants {
     color_and_sunlight: Vec4,
     direction: Vec4,
     range: Vec4,
+    way_to_sun: Vec4,
+    sunlight: Vec4,
     amount: f32,
     padding: [f32; 3],
 }
 
 impl FogConstants {
-    /** For a picture of this size, of which the viewport is what the projection shows. */
-    fn new(fog: &SunlitFog, projection: Mat4, viewport: &Viewport, size: [f32; 2]) -> Self {
-        // The way from the middle of the view to its edges at a distance of 1.
-        let (wide, high) = (projection.x_axis.x.recip(), projection.y_axis.y.recip());
-        let across = 2.0 * size[0] / viewport.width;
-        let down = 2.0 * size[1] / viewport.height;
-        let left = 2.0 * viewport.top_left_x / viewport.width + 1.0;
-        let top = 2.0 * viewport.top_left_y / viewport.height + 1.0;
+    /** For a sun at this place before the camera, with light of this energy, and a picture of this size, of which the viewport is
+    what the projection shows. */
+    fn new(
+        fog: &SunlitFog,
+        (sun, sunlight): (Vec3, Vec3),
+        projection: Mat4,
+        viewport: &Viewport,
+        size: [f32; 2],
+    ) -> Self {
         // A depth is `least + span * (z.z + w.z / distance)`.
         let least = viewport.min_depth;
         let span = viewport.max_depth - least;
         Self {
             color_and_sunlight: fog.color.extend(fog.sunlight.clamp(0.0, 1.0)),
-            direction: Vec4::new(wide * across, -high * down, -wide * left, high * top),
+            direction: looks_of(projection, viewport, size),
             range: Vec4::new(
                 fog.start,
                 fog.end,
                 least + span * projection.z_axis.z,
                 span * projection.w_axis.z,
             ),
+            way_to_sun: sun.normalize_or_zero().extend(sun.length()),
+            sunlight: sunlight.extend(0.0),
             amount: fog.amount,
             padding: [0.0; 3],
         }
@@ -140,7 +154,7 @@ struct Step {
     glows: bool,
 }
 
-/** The light of the sun in the fog around the player, with the shadows of what stands in it. */
+/** The light of the sun in the fog around the player, and the glow of other lights in it. */
 pub(crate) struct FogLight {
     constants: wgpu::Buffer,
     steps: Vec<Step>,
@@ -148,10 +162,9 @@ pub(crate) struct FogLight {
 
 impl FogLight {
     /** Whether the device can light fog in a world of this format, which has to keep what is brighter than white. It has to
-    read the depth of the world and the shadows. */
+    read the depth of the world and the maps of the scene. */
     pub fn supported(context: &GpuContext, format: wgpu::TextureFormat) -> bool {
         format == WorldImage::HIGH_RANGE_FORMAT
-            && GraphicsSettings::shadows() > 0
             && SceneLights::supported(context)
             && SceneLights::reads_maps(context)
             && WorldImage::reads_depth(context)
@@ -206,7 +219,6 @@ impl FogLight {
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
         let distance = picture(DISTANCE_FORMAT);
-        let (light, smooth) = (picture(LIGHT_FORMAT), picture(LIGHT_FORMAT));
         let glow = picture(GLOW_FORMAT);
 
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -340,12 +352,7 @@ impl FogLight {
             step(
                 change,
                 others,
-                &[
-                    (1, &depth, true),
-                    (2, &distance, false),
-                    (3, &smooth, false),
-                    (4, &glow, false),
-                ],
+                &[(1, &depth, true), (2, &distance, false), (3, &glow, false)],
                 (format, None),
             )
         };
@@ -355,18 +362,6 @@ impl FogLight {
                 false,
                 &[(1, &depth, true)],
                 (DISTANCE_FORMAT, Some(&distance)),
-            ),
-            step(
-                "fog_sunlit_pixel_main",
-                false,
-                &[(2, &distance, false)],
-                (LIGHT_FORMAT, Some(&light)),
-            ),
-            step(
-                "fog_smooth_pixel_main",
-                false,
-                &[(2, &distance, false), (3, &light, false)],
-                (LIGHT_FORMAT, Some(&smooth)),
             ),
             step(
                 "fog_glow_pixel_main",
@@ -411,7 +406,7 @@ impl FogLight {
     pub fn draw(
         &self,
         recorder: &mut Recorder,
-        fog: &SunlitFog,
+        (fog, sun): (&SunlitFog, (Vec3, Vec3)),
         projection: Mat4,
         viewport: &Viewport,
         scene: &wgpu::BindGroup,
@@ -421,7 +416,7 @@ impl FogLight {
         let (world, size) = world;
         let scale = recorder.scale();
         let frame = size.map(|length| length as f32 / scale);
-        let constants = FogConstants::new(fog, projection, viewport, frame);
+        let constants = FogConstants::new(fog, sun, projection, viewport, frame);
         let queue = recorder.context.queue.clone();
         queue.write_buffer(&self.constants, 0, bytemuck::bytes_of(&constants));
         let instances = (!glows.is_empty()).then(|| {

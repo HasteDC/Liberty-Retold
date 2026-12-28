@@ -12,10 +12,59 @@ const STRENGTH: f64 = 0.075;
 /** How many pixels of a picture 1080 pixels high a light has to be large to glow in full. */
 const FULL_SIZE: u32 = 16;
 
-struct Dispatch {
+/** A step that works out a picture of this size. */
+pub(super) struct Dispatch {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
     size: [u32; 2],
+}
+
+impl Dispatch {
+    /** From the name of its entry point and the constants of that. */
+    pub fn new(
+        device: &wgpu::Device,
+        module: &wgpu::ShaderModule,
+        (entry_point, constants): (&str, &[(&str, f64)]),
+        bound: Vec<wgpu::BindGroupEntry<'_>>,
+        size: [u32; 2],
+    ) -> Self {
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry_point),
+            layout: None,
+            module,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
+            cache: None,
+        });
+        Self::with(device, &pipeline, bound, size)
+    }
+
+    fn with(
+        device: &wgpu::Device,
+        pipeline: &wgpu::ComputePipeline,
+        bound: Vec<wgpu::BindGroupEntry<'_>>,
+        size: [u32; 2],
+    ) -> Self {
+        Self {
+            pipeline: pipeline.clone(),
+            group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &bound,
+            }),
+            size,
+        }
+    }
+
+    pub fn run(&self, pass: &mut wgpu::ComputePass<'_>) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        let [across, down] = self.size.map(|length| length.div_ceil(WORKGROUP));
+        pass.dispatch_workgroups(across, down, 1);
+    }
 }
 
 /** The glow around what is brighter than white. */
@@ -52,7 +101,7 @@ impl Bloom {
     }
 
     /** A texture of so many steps, each half as large as the one before, and a view of every step. */
-    fn texture(
+    pub(super) fn texture(
         context: &GpuContext,
         size: [u32; 2],
         steps: u32,
@@ -122,14 +171,9 @@ impl Bloom {
                 cache: None,
             })
         };
-        let dispatch = |pipeline: &wgpu::ComputePipeline, step: usize, bound: Vec<_>| Dispatch {
-            pipeline: pipeline.clone(),
-            group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bloom"),
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &bound,
-            }),
-            size: size.map(|length| (length >> step).max(1)),
+        let dispatch = |pipeline: &wgpu::ComputePipeline, step: usize, bound: Vec<_>| {
+            let size = size.map(|length| (length >> step).max(1));
+            Dispatch::with(device, pipeline, bound, size)
         };
         fn view(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry {
@@ -207,10 +251,7 @@ impl Bloom {
         }
         recorder.compute("bloom", |pass| {
             for dispatch in &self.work {
-                pass.set_pipeline(&dispatch.pipeline);
-                pass.set_bind_group(0, &dispatch.group, &[]);
-                let [across, down] = dispatch.size.map(|length| length.div_ceil(WORKGROUP));
-                pass.dispatch_workgroups(across, down, 1);
+                dispatch.run(pass);
             }
         });
     }

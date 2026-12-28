@@ -1349,6 +1349,8 @@ S 2490 LIGHTING
 S 2491 Chooses how light is drawn: modern lights every pixel by all lights that reach it, original looks as the game did in 2003.
 S 2492 MODERN
 S 2493 ORIGINAL
+S 2494 SUN RAYS
+S 2495 Lets the light of the sun spill over what stands before it. Needs modern lighting.
 S 2500 >>> Objective strings
 S 2501 (Optional)
 S 2502  

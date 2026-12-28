@@ -22,6 +22,7 @@ use crate::flight::PlanetaryRingsPlanetRing;
 use crate::flight::PlayerControls;
 use crate::flight::SpaceDustSpaceDustDetailOption;
 use crate::flight::StarEffects;
+use crate::flight::SunRays;
 use crate::screens::NeuroNetPreferences;
 use liberty_files::file_systems::FileSystem;
 use liberty_files::ini::IniReader;
@@ -58,6 +59,7 @@ impl PerformanceOptions {
     pub const PERFORMANCE_METRICS: &str = "performance_metrics";
     pub const INTERFACE_WIDTH: &str = "interface_width";
     pub const CONFINE_TARGET_MARKERS: &str = "confine_target_markers";
+    pub const SUN_RAYS: &str = "sun_rays";
     pub fn with_enum_values<R>(f: impl FnOnce(&RefCell<Vec<f32>>) -> R) -> R {
         PERFORMANCE_OPTIONS_ENUM_VALUES.with(f)
     }
@@ -285,6 +287,14 @@ impl PerformanceOptions {
                 ),
                 NeuroNetPreferences::IDS_OPTION_CONFINE_TARGET_MARKERS,
                 0.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::SUN_RAYS.to_string()),
+                    Some(Rc::new(|value| SunRays::set_shown(value > 0.5))),
+                ),
+                NeuroNetPreferences::IDS_OPTION_SUN_RAYS,
+                1.0,
             ),
             Self::option(
                 PerformanceOptionsCallbackClassBase::new_rc(

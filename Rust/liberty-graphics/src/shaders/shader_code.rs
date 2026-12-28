@@ -33,6 +33,7 @@ impl ShaderCode {
                     include_str!("soft.wgsl")
                 )
             }
+            "SunRays" => include_str!("sun_rays.wgsl"),
             "Surroundings" => include_str!("surroundings.wgsl"),
             "Shadow" => include_str!("shadow.wgsl"),
             "Screen" => include_str!("screen.wgsl"),
@@ -61,6 +62,7 @@ mod tests {
             "Screen",
             "Shadow",
             "SoftFixedFunction",
+            "SunRays",
             "Surroundings",
             "World",
         ] {

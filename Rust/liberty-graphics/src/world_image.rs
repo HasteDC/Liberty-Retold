@@ -1,6 +1,6 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
 use crate::interop::{GpuContext, next_resource_id};
-use crate::scene::{Bloom, FogLight};
+use crate::scene::{Bloom, FogLight, SunRays};
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
 
@@ -18,6 +18,7 @@ pub(crate) struct WorldImage {
     pub anti_aliasing: AntiAliasing,
     /** What the tone curve turns around. */
     pub bloom: Bloom,
+    pub sun_rays: SunRays,
     /** The light of the sun in fog, if the device can show it. */
     pub fog_light: Option<FogLight>,
     /** Draws the image into the frame, with `group` bound. */
@@ -152,7 +153,10 @@ impl WorldImage {
         };
         let tone_curve = format == Self::HIGH_RANGE_FORMAT;
         let bloom = Bloom::new(context, seen, seen_samples, [width, height], tone_curve);
-        let (pipeline, group) = Self::frame_pass(context, seen, &bloom, tone_curve, seen_samples);
+        let read_depth = (reads_depth && tone_curve).then_some(&depth);
+        let sun_rays = SunRays::new(context, seen, read_depth, seen_samples, [width, height]);
+        let lights = [&bloom.view, &sun_rays.view];
+        let (pipeline, group) = Self::frame_pass(context, seen, lights, tone_curve, seen_samples);
         Some(WorldImage {
             color,
             depth,
@@ -162,6 +166,7 @@ impl WorldImage {
             size,
             anti_aliasing,
             bloom,
+            sun_rays,
             fog_light,
             pipeline,
             group,
@@ -171,7 +176,7 @@ impl WorldImage {
     fn frame_pass(
         context: &GpuContext,
         color: &wgpu::TextureView,
-        bloom: &Bloom,
+        lights: [&wgpu::TextureView; 2],
         tone_curve: bool,
         anti_aliasing: AntiAliasing,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroup) {
@@ -204,6 +209,16 @@ impl WorldImage {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -249,11 +264,15 @@ impl WorldImage {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&bloom.view),
+                    resource: wgpu::BindingResource::TextureView(lights[0]),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(lights[1]),
                 },
             ],
         });

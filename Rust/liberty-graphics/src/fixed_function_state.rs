@@ -428,9 +428,9 @@ impl FixedFunctionState {
         let Some(scene) = &mut self.functions().scene else {
             return;
         };
-        if !scene.lights.has_shadows() {
+        let Some(sun) = scene.lights.sunlight() else {
             return;
-        }
+        };
         scene.lights.prepare(device.recorder(), projection, view);
         if let Some((_, group)) = scene.lights.group() {
             let mut recorder = device.recorder().borrow_mut();
@@ -438,13 +438,28 @@ impl FixedFunctionState {
             let world = (&world.color, world.size);
             light.draw(
                 &mut recorder,
-                fog,
+                (fog, sun),
                 projection,
                 &viewport,
                 group,
                 &glows,
                 world,
             );
+        }
+    }
+
+    pub fn spill_sunlight(&mut self, device: &GraphicsDevice) {
+        let (projection, viewport) = (self.projection, self.viewport);
+        let (Some(world), Some(scene)) = (device.modern_world(), &mut self.functions().scene)
+        else {
+            return;
+        };
+        if let Some(sun) = scene.lights.sunlight() {
+            let mut recorder = device.recorder().borrow_mut();
+            let scale = recorder.scale();
+            let frame = world.size.map(|length| length as f32 / scale);
+            let rays = &world.sun_rays;
+            rays.spill(&mut recorder, sun, projection, &viewport, frame);
         }
     }
 

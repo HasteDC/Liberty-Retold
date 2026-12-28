@@ -12,6 +12,7 @@ use crate::common::ResourceStrings;
 use crate::common::Rgba;
 use crate::common::Sound;
 use crate::common::TextAlignment;
+use crate::flight::SpaceDust;
 use crate::interface::BaseRichTextWindow;
 use crate::interface::ButtonControl;
 use crate::interface::ButtonSpec;
@@ -226,6 +227,8 @@ impl NeuroNetPreferences {
     pub const IDS_OPTION_LIGHTING: StringId = StringId(2490);
     pub const IDS_OPTION_LIGHTING_TIP: StringId = StringId(2491);
     pub const IDS_LIGHTING: [StringId; 2] = [StringId(2492), StringId(2493)];
+    pub const IDS_OPTION_SUN_RAYS: StringId = StringId(2494);
+    pub const IDS_OPTION_SUN_RAYS_TIP: StringId = StringId(2495);
     pub const IDS_OPTION_INTERFACE_WIDTH: StringId = StringId(2472);
     pub const IDS_OPTION_INTERFACE_WIDTH_TIP: StringId = StringId(2473);
     pub const IDS_OPTION_CONFINE_TARGET_MARKERS: StringId = StringId(2479);
@@ -1450,6 +1453,7 @@ impl NeuroNetPreferences {
             row..row,
             [run_in_background, Self::performance_metrics_option()],
         );
+        self.add_sun_rays();
         if !opened {
             return false;
         }
@@ -1572,6 +1576,21 @@ impl NeuroNetPreferences {
                 .borrow_mut()
                 .push(options.remove(row));
         }
+    }
+    /** After the dust of space, which is switched off at the same detail. */
+    fn add_sun_rays(&self) {
+        let sun_rays = PreferenceOption::new();
+        sun_rays.ids.set(Self::IDS_OPTION_SUN_RAYS);
+        sun_rays.tool_tip_ids.set(Self::IDS_OPTION_SUN_RAYS_TIP);
+        sun_rays.default_percent.set(100);
+        sun_rays.detail_from.set(75);
+        sun_rays.detail_to.set(100);
+        let mut options = self.video_options.borrow_mut();
+        let row = options
+            .iter()
+            .position(|option| option.ids.get() == SpaceDust::DUST_NAME_TEXT_ID)
+            .map_or(options.len(), |row| row + 1);
+        options.insert(row, sun_rays);
     }
     fn performance_metrics_option() -> Rc<PreferenceOption> {
         let metrics = PreferenceOption::new();

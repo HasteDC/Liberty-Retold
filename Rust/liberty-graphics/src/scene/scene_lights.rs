@@ -261,6 +261,12 @@ impl SceneLights {
         Some((index, place))
     }
 
+    /** The place of the sun before the camera, and the energy of its light. */
+    pub fn sunlight(&mut self) -> Option<(Vec3, Vec3)> {
+        let (index, place) = self.sun()?;
+        Some((place, self.lights[index].light.diffuse.truncate()))
+    }
+
     /** What glows in fog that ends at this distance: all lights that shine from somewhere near. */
     pub fn glows(&self, fog_end: f32) -> Vec<FogGlow> {
         self.lights
@@ -281,11 +287,6 @@ impl SceneLights {
             curve[(share * ListedLight::CURVE_STEPS as f32) as usize]
         });
         listed.light.diffuse.xyz().element_sum() * reaching
-    }
-
-    /** Whether there is a sun whose shadows are known. */
-    pub fn has_shadows(&self) -> bool {
-        self.scene.shadows.is_known()
     }
 
     pub fn set_shadows(&mut self, shadows: ShadowConstants) {

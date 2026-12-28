@@ -581,6 +581,7 @@ impl GraphicsDevice {
                 recorder.resolve(&world.color, resolved);
             }
             world.bloom.spread(&mut recorder);
+            world.sun_rays.end_world(&mut recorder);
             recorder.present(target, &world.pipeline, &world.group, &viewport);
         }
         self.bind_targets();
