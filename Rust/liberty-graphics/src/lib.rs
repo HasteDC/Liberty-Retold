@@ -86,7 +86,9 @@ pub use pixel_rectangle::PixelRectangle;
 pub use render_pipeline::{RenderPipeline, RenderPipelineRef};
 pub use render_states::{RenderStates, Softness};
 pub use resources::TextureGlow;
-pub use scene::{LightSelection, ListedLight, ShadowPart, ShadowReach, ShortShadows, SunlitFog};
+pub use scene::{
+    LightSelection, LightSource, ListedLight, ShadowPart, ShadowReach, ShortShadows, SunlitFog,
+};
 pub use scoped_state::ScopedState;
 pub use screen_area::ScreenArea;
 pub use stage_states::StageStates;

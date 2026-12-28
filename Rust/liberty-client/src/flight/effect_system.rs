@@ -18,6 +18,7 @@ use liberty_game::common::CensusScope;
 use liberty_game::common::CensusWriter;
 use liberty_game::common::UniqueCacheString;
 use liberty_graphics::CompareFunction;
+use liberty_graphics::LightSource;
 use liberty_graphics::ScopedState;
 use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::alchemy::IFxMeshFactory;
@@ -185,15 +186,18 @@ impl EffectSystem {
             }
         }
     }
-    /** The glows of all effects, where they are now. */
-    pub fn glows() -> Vec<FxGlow> {
+    /** The glows of all effects, where they are now, and what each comes from. */
+    pub fn glows() -> Vec<(LightSource, FxGlow)> {
         let mut glows = Vec::new();
+        let mut of_effect = Vec::new();
         for kind in EffectType::ALL {
             let mut next = Self::list(kind).tail.borrow().clone();
             while let Some(link) = next {
                 next = link.previous.borrow().clone();
                 if let Some(effect) = &*link.effect.borrow() {
-                    effect.add_glows(&mut glows);
+                    effect.add_glows(&mut of_effect);
+                    let source = effect.effect_base().kind.get().light_source();
+                    glows.extend(of_effect.drain(..).map(|glow| (source, glow)));
                 }
             }
         }

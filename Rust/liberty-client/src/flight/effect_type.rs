@@ -1,3 +1,5 @@
+use liberty_graphics::LightSource;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 #[repr(i32)]
 pub enum EffectType {
@@ -53,6 +55,44 @@ pub enum EffectType {
 }
 
 impl EffectType {
+    /** What the light of such an effect comes from. */
+    pub fn light_source(self) -> LightSource {
+        match self {
+            Self::MuzzleFlash
+            | Self::MuzzleLargeFlash
+            | Self::MissileDrive
+            | Self::WeaponProjectile
+            | Self::WeaponLargeProjectile
+            | Self::WeaponCounterMeasure
+            | Self::WeaponMine
+            | Self::CodeProjectileEffect => LightSource::Shot,
+            Self::WeaponImpact
+            | Self::WeaponLargeImpact
+            | Self::DamageHull
+            | Self::DamageLargeShield
+            | Self::DamageShield
+            | Self::DamageCruise => LightSource::Hit,
+            Self::ExplosionSmall
+            | Self::ExplosionMedium
+            | Self::ExplosionLarge
+            | Self::ExplosionDebris
+            | Self::ExplosionShip
+            | Self::ExplosionMissile
+            | Self::ExplosionMine
+            | Self::DamageSmoke
+            | Self::DamageLargeSmoke
+            | Self::DebrisTrail => LightSource::Explosion,
+            Self::EngineContrail
+            | Self::EngineTrail
+            | Self::EngineLargeTrail
+            | Self::EngineFire
+            | Self::EngineLargeFire
+            | Self::EngineThruster => LightSource::Engine,
+            Self::Flashlight => LightSource::Lamp,
+            _ => LightSource::Effect,
+        }
+    }
+
     pub const ALL: [EffectType; 48] = [
         EffectType::None,
         EffectType::ExplosionSmall,

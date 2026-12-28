@@ -6,6 +6,7 @@ use crate::common::GlowLights;
 use crate::common::VisualEffectArchetype;
 use liberty_engine::cameras::IFxCamera;
 use liberty_engine::cameras::IRenderCamera;
+use liberty_graphics::LightSource;
 use liberty_platform::Log;
 use liberty_rendering::alchemy::FxEffect;
 use liberty_rendering::alchemy::FxGlow;
@@ -94,7 +95,7 @@ impl AlchemyEffect {
             let seconds = FrameTiming::get_delta() as f32;
             let glow = GlowLights::settled(self.glow.get(), effect.glow(), seconds);
             self.glow.set(glow);
-            GlowLights::remember(glow);
+            GlowLights::remember(LightSource::Effect, glow);
         }
         if let Some(effect) = effect
             && shown

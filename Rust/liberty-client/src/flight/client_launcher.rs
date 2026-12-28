@@ -48,6 +48,7 @@ use liberty_game::common::Ship;
 use liberty_game::common::notifications::EquipDisconnectingNotification;
 use liberty_game::common::notifications::Notification;
 use liberty_game::server::FireWeaponRequest;
+use liberty_graphics::LightSource;
 use liberty_platform::Log;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -278,6 +279,7 @@ pub trait ClientLauncher: ClientEquip {
                 return;
             };
 
+            light.engine_light_base().source.set(LightSource::Shot);
             light.set_velocity(owner.get_velocity());
             if !light.play(Some(&animation), 1.0, 1.0, 0.0) {
                 light.disable();

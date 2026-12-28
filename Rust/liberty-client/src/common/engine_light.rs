@@ -11,6 +11,7 @@ use crate::common::Rgba;
 use glam::{Affine3, Mat3, Vec3};
 use liberty_engine::cameras::IRenderCamera;
 use liberty_game::common::IniText;
+use liberty_graphics::LightSource;
 use liberty_graphics::PipelineLight;
 use liberty_platform::LightType;
 use liberty_platform::Log;
@@ -41,6 +42,7 @@ pub struct EngineLightBase {
     pub color: Cell<Vec3>,
     pub r#type: Cell<LightType>,
     pub effect_owned: Cell<bool>,
+    pub source: Cell<LightSource>,
     pub animated: Cell<bool>,
     pub added_to_pipeline: Cell<bool>,
     pub enabled: Cell<bool>,
@@ -71,6 +73,7 @@ impl EngineLightBase {
             color: Cell::new(Vec3::default()),
             r#type: Cell::new(LightType::default()),
             effect_owned: Cell::new(false),
+            source: Cell::default(),
             animated: Cell::new(false),
             added_to_pipeline: Cell::new(false),
             enabled: Cell::new(false),

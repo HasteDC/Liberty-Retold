@@ -151,6 +151,8 @@ impl CreateEffectFactory {
         let light = instance.light.borrow().clone();
         if let Some(light) = light {
             light.set_type(LightType::Point, true);
+            let source = archetype.effect_type.get().light_source();
+            light.engine_light_base().source.set(source);
             light.set_color_color(Rgb::from(archetype.light_color.get()));
             light.set_falloff(archetype.light_radius.get());
             if !light.enable() {

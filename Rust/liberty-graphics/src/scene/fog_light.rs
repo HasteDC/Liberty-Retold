@@ -5,7 +5,7 @@ use liberty_platform::LightType;
 use crate::AntiAliasing;
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder, Viewport};
-use crate::scene::{ListedLight, SceneLights};
+use crate::scene::{LightSource, ListedLight, SceneLights};
 use crate::shaders::ShaderCode;
 use crate::world_image::WorldImage;
 
@@ -86,6 +86,18 @@ impl FogGlow {
     /** Less than this cannot be seen, as energy that a look across the fog would add up. */
     const FAINTEST: f32 = 1e-5;
 
+    /** How strongly the light from this glows. */
+    fn strength(source: LightSource) -> f32 {
+        match source {
+            LightSource::Lamp => 0.25,
+            LightSource::Engine => 0.25,
+            LightSource::Shot => 0.25,
+            LightSource::Hit => 0.25,
+            LightSource::Explosion => 0.25,
+            LightSource::Effect => 0.25,
+        }
+    }
+
     pub fn of(listed: &ListedLight) -> Option<Self> {
         let light = &listed.light;
         // The part of all sides that it shines to.
@@ -106,7 +118,7 @@ impl FogGlow {
         Some(Self {
             place: light.position + light.direction.normalize_or_zero() * (listed.length * 0.5),
             half_distance,
-            energy: energy * (point / half_distance).sqrt(),
+            energy: energy * (Self::strength(listed.source) * (point / half_distance).sqrt()),
             reach: (light.range * ListedLight::REACH).min(half_distance * Self::FARTHEST)
                 + listed.length * 0.5,
         })

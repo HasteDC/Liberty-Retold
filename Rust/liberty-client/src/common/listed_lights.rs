@@ -8,7 +8,7 @@ use crate::common::GraphRange;
 use glam::Affine3;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
-use liberty_graphics::{LightSelection, ListedLight};
+use liberty_graphics::{LightSelection, LightSource, ListedLight};
 use liberty_platform::LightType;
 use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::interop::RenderHost;
@@ -32,10 +32,11 @@ impl ListedLights {
             && RenderHost::pipeline().borrow().takes_listed_lights()
     }
 
-    /** Gives the lights of a scene, each with its group, and those of glowing effects to the pipeline. */
+    /** Gives the lights of a scene, each with its group, and those of glowing effects, each with what it comes from, to
+    the pipeline. */
     pub fn give(
         lights: impl Iterator<Item = (Rc<dyn EngineLight>, u8)>,
-        glows: impl Iterator<Item = FxGlow>,
+        glows: impl Iterator<Item = (LightSource, FxGlow)>,
         camera: &Rc<dyn IRenderCamera>,
     ) {
         if Self::are_used() {
@@ -111,6 +112,7 @@ impl ListedLights {
             light,
             group,
             from_effect: base.effect_owned.get(),
+            source: base.source.get(),
             curve,
             length: 0.0,
         })

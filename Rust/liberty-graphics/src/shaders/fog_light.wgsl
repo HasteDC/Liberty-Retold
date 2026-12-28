@@ -281,11 +281,7 @@ fn fog_glow_pixel_main(glow: Glow) -> @location(0) vec4<f32> {
     let fading = 1.0 - beside / reach;
     let density = 1.0 / (fog.range.y - fog.range.x);
     let shown = 1.0 - thickness_at(max(glow.place.z, 0.0));
-    let before = to_energy(fog.colour.rgb);
-    let tint = mix(vec3<f32>(1.0), before / max(brightest_of(before), 1e-4), GLARE_TINT);
-    // Dark fog swallows most of the light.
-    let scattering = sqrt(brightest_of(fog.colour.rgb));
-    return vec4<f32>(glow.energy.rgb * tint * (sum * fading * fading * density * shown * scattering), 0.0);
+    return vec4<f32>(glow.energy.rgb * (sum * fading * fading * density * shown), 0.0);
 }
 
 // How much of what is so far away the fog hides.
