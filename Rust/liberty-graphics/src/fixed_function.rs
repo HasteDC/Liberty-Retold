@@ -20,7 +20,7 @@ pub(crate) use depth_stencil_key::DepthStencilKey;
 pub(crate) use draw_constants::DrawConstants;
 pub(crate) use fixed_function_constants::FixedFunctionConstants;
 pub(crate) use fixed_function_device::{
-    BoundTexture, FixedFunctionDevice, OutputStates, TextureGroupKey,
+    BoundTexture, FixedFunctionDevice, OutputStates, SoftnessKind, TextureGroupKey,
 };
 pub(crate) use light_array::LightArray;
 pub(crate) use light_constants::LightConstants;

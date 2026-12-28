@@ -177,6 +177,7 @@ pub(crate) struct DrawBindings<'a> {
     pub surroundings: Option<(u64, &'a wgpu::BindGroup)>,
     /** Whether that is the depth, which nothing may write then. */
     pub reads_depth: bool,
+    pub writes_depth: bool,
     pub vertices: (u64, &'a wgpu::Buffer, u64),
     /** The values that vertices do not have themselves, and the place of a single copy. */
     pub defaults: (u64, &'a wgpu::Buffer, u64),
@@ -366,6 +367,13 @@ impl Recorder {
         self.pass_reads_depth = self.begin_pass_with(wgpu::LoadOp::Load, None);
     }
 
+    /** Has the next draw begin a pass that may write the depth, unless it is in one. */
+    fn end_reading_pass(&mut self) {
+        if self.pass_reads_depth {
+            self.end_pass();
+        }
+    }
+
     fn begin_pass_with(
         &mut self,
         color: wgpu::LoadOp<wgpu::Color>,
@@ -447,8 +455,8 @@ impl Recorder {
         let limit = self.context.device.limits().max_texture_dimension_2d as f32;
         if bindings.reads_depth && !self.pass_reads_depth {
             self.begin_reading_pass();
-        } else if !bindings.reads_depth && self.pass_reads_depth {
-            self.end_pass();
+        } else if bindings.writes_depth {
+            self.end_reading_pass();
         }
         if self.pass().is_none() {
             return;
@@ -532,6 +540,7 @@ impl Recorder {
         viewport: &Viewport,
     ) {
         let limit = self.context.device.limits().max_texture_dimension_2d as f32;
+        self.end_reading_pass();
         if self.pass().is_none() {
             return;
         }
@@ -548,6 +557,7 @@ impl Recorder {
     }
 
     pub fn draw_external(&mut self, draw: impl FnOnce(&mut wgpu::RenderPass<'static>)) {
+        self.end_reading_pass();
         let Some(pass) = self.pass() else {
             return;
         };

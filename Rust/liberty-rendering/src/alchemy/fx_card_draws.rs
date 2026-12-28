@@ -1,4 +1,4 @@
-use liberty_graphics::{BlendFactor, PipelineTexture, RenderPipelineRef, SpriteRange};
+use liberty_graphics::{BlendFactor, PipelineTexture, RenderPipelineRef, Softness, SpriteRange};
 
 use super::FxBlendPair;
 use crate::PipelineExtensions;
@@ -27,6 +27,8 @@ pub(crate) struct FxCardDraws {
 impl FxCardDraws {
     /** How many groups are looked through for one that sprites can join. */
     const LOOKED_THROUGH: usize = 64;
+    /** Over which share of its size a sprite fades out inside a hull that it goes into. */
+    const SOFTNESS: f32 = 0.15;
 
     /** Whether what is behind sprites with this blending only gets brighter by them. */
     pub fn only_adds(blend: FxBlendPair) -> bool {
@@ -71,7 +73,9 @@ impl FxCardDraws {
             pipeline.states().source_blend = group.blend.source;
             pipeline.states().destination_blend = group.blend.destination;
             pipeline.set_texture(0, &group.texture);
+            pipeline.states().softness = Softness::SpriteShare(Self::SOFTNESS);
             pipeline.draw_sprites(&group.sprites);
         }
+        pipeline.states().softness = Softness::Hard;
     }
 }

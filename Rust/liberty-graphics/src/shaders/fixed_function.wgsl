@@ -150,7 +150,8 @@ struct Stages {
     specular_enable: u32,
     no_texture: vec4<f32>,
     point_filters: vec4<u32>,
-    // Over how many metres it fades out before what lies behind it, and whether its colour does so instead of its alpha.
+    // Over how many metres it fades out before what lies behind it, or over which share of the size of a sprite, and whether its
+    // colour does so instead of its alpha.
     softness: f32,
     softens_color: u32,
 };

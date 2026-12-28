@@ -84,7 +84,7 @@ pub use pipeline_vertex_buffer::PipelineVertexBuffer;
 pub use pixel_format::PixelFormat;
 pub use pixel_rectangle::PixelRectangle;
 pub use render_pipeline::{RenderPipeline, RenderPipelineRef};
-pub use render_states::RenderStates;
+pub use render_states::{RenderStates, Softness};
 pub use resources::TextureGlow;
 pub use scene::{LightSelection, ListedLight, ShadowPart, ShadowReach, ShortShadows, SunlitFog};
 pub use scoped_state::ScopedState;

@@ -39,7 +39,16 @@ pub(crate) struct PipelineKey {
     pub depth_format: wgpu::TextureFormat,
     pub samples: u32,
     pub pixel_lighting: bool,
-    pub soft: bool,
+    pub softness: SoftnessKind,
+}
+
+/** How a draw fades out where it goes through something, by the shaders it takes. */
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub(crate) enum SoftnessKind {
+    #[default]
+    Hard,
+    Metres,
+    SpriteShare,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -51,8 +60,7 @@ pub(crate) struct OutputStates {
     pub viewport: Viewport,
     /** Whether the light is worked out for every pixel instead of every vertex. */
     pub pixel_lighting: bool,
-    /** Whether it fades out before what lies behind it. */
-    pub soft: bool,
+    pub softness: SoftnessKind,
 }
 
 #[derive(Clone)]
@@ -842,29 +850,37 @@ impl FixedFunctionDevice {
         let buffers = self.layouts[&key.vertex_format].buffers();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
         let scene_constants = scene.map(|_| SceneLights::shader_constants(&self.context));
-        let soft = self
-            .soft_module
-            .as_ref()
-            .filter(|_| key.soft)
-            .map(|module| {
-                let depth_layout = WorldImage::depth_layout(&self.context, key.samples);
-                let layout = wgpu::PipelineLayoutDescriptor {
-                    label: Some("soft"),
-                    bind_group_layouts: &[
-                        Some(&self.constants_layout),
-                        Some(&self.textures_layout),
-                        Some(&depth_layout),
-                    ],
-                    immediate_size: 0,
-                };
-                let entry = if key.samples > 1 {
-                    "soft_samples_pixel_main"
-                } else {
-                    "soft_pixel_main"
-                };
-                let layout = self.context.device.create_pipeline_layout(&layout);
-                (module, layout, entry)
-            });
+        if key.softness == SoftnessKind::SpriteShare {
+            // The shader tests the depth itself, and shows a little of what is behind it.
+            depth_stencil.depth_compare = Some(wgpu::CompareFunction::Always);
+        }
+        let is_soft = key.softness != SoftnessKind::Hard;
+        let soft = self.soft_module.as_ref().filter(|_| is_soft).map(|module| {
+            let depth_layout = WorldImage::depth_layout(&self.context, key.samples);
+            let layout = wgpu::PipelineLayoutDescriptor {
+                label: Some("soft"),
+                bind_group_layouts: &[
+                    Some(&self.constants_layout),
+                    Some(&self.textures_layout),
+                    Some(&depth_layout),
+                ],
+                immediate_size: 0,
+            };
+            let of_sprites = key.softness == SoftnessKind::SpriteShare;
+            let vertex_entry = if of_sprites {
+                "sprite_vertex_main"
+            } else {
+                "vertex_main"
+            };
+            let pixel_entry = match (of_sprites, key.samples > 1) {
+                (false, false) => "soft_pixel_main",
+                (false, true) => "soft_samples_pixel_main",
+                (true, false) => "soft_sprite_pixel_main",
+                (true, true) => "soft_sprite_samples_pixel_main",
+            };
+            let layout = self.context.device.create_pipeline_layout(&layout);
+            (module, layout, vertex_entry, pixel_entry)
+        });
         let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
             Some(scene) => (
                 &scene.module,
@@ -874,11 +890,16 @@ impl FixedFunctionDevice {
                 scene_constants.as_deref().unwrap_or_default(),
             ),
             None => {
-                let (module, layout, entry) = match &soft {
-                    Some((module, layout, entry)) => (*module, layout, *entry),
-                    None => (&self.module, &self.pipeline_layout, "pixel_main"),
+                let (module, layout, vertex, pixel) = match &soft {
+                    Some((module, layout, vertex, pixel)) => (*module, layout, *vertex, *pixel),
+                    None => (
+                        &self.module,
+                        &self.pipeline_layout,
+                        "vertex_main",
+                        "pixel_main",
+                    ),
                 };
-                (module, layout, "vertex_main", entry, [].as_slice())
+                (module, layout, vertex, pixel, [].as_slice())
             }
         };
         let strip = matches!(
@@ -1076,7 +1097,7 @@ impl FixedFunctionDevice {
             depth_format: self.depth_format,
             samples,
             pixel_lighting: output.pixel_lighting,
-            soft: output.soft,
+            softness: output.softness,
         };
         let pipeline_id = self.pipeline(key);
         let (constants_id, constant_offsets) = self.constants_binding();
@@ -1089,12 +1110,13 @@ impl FixedFunctionDevice {
         let Some((texture_id, textures)) = self.texture_groups.get(texture_group) else {
             return;
         };
+        let is_soft = output.softness != SoftnessKind::Hard;
         let bindings = DrawBindings {
             pipeline: (pipeline_id, pipeline),
             constants: (constants_id, constants),
             constant_offsets,
             textures: (*texture_id, textures),
-            surroundings: if output.soft {
+            surroundings: if is_soft {
                 self.world_depth.as_ref().map(|(id, group)| (*id, group))
             } else {
                 self.scene
@@ -1102,7 +1124,8 @@ impl FixedFunctionDevice {
                     .filter(|_| output.pixel_lighting)
                     .and_then(|scene| scene.lights.group())
             },
-            reads_depth: output.soft,
+            reads_depth: is_soft,
+            writes_depth: output.depth_stencil.depth_write || output.depth_stencil.stencil_enable,
             vertices,
             defaults: (self.defaults.0, &self.defaults.1, 0),
             indices,

@@ -20,6 +20,7 @@ use liberty_game::common::UniverseZoneImmersion;
 use liberty_graphics::BlendFactor;
 use liberty_graphics::CompareFunction;
 use liberty_graphics::CullMode;
+use liberty_graphics::Softness;
 use liberty_platform::FloatConversion;
 use liberty_platform::Log;
 use liberty_platform::PrimitiveType;
@@ -490,7 +491,7 @@ impl RingClouds {
             pipeline.set_texture(0, &texture);
             MaterialStates::modulate(pipeline.stage(0));
             MaterialStates::disable(pipeline.stage(1));
-            pipeline.states().softness = self.puff_radius.get() * Self::SOFTNESS;
+            pipeline.states().softness = Softness::Metres(self.puff_radius.get() * Self::SOFTNESS);
             std::mem::replace(&mut pipeline.states().alpha_reference, 5)
         };
 
@@ -591,7 +592,7 @@ impl RingClouds {
         );
         Self::with_drawn(|cell| *cell.borrow_mut() = drawn);
         let states = pipeline.states();
-        states.softness = 0.0;
+        states.softness = Softness::Hard;
         states.alpha_function = CompareFunction::Greater;
         states.alpha_reference = alpha_reference;
         states.lighting = lighting;

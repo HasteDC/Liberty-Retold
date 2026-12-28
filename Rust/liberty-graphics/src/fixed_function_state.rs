@@ -5,7 +5,8 @@ use crate::Surface;
 use crate::fixed_function::{
     BlendKey, BoundTexture, DepthStencilKey, DrawConstants, FixedFunctionConstants,
     FixedFunctionDevice, LightConstants, LightingConstants, OutputStates, PixelConstants,
-    RasterizerKey, SamplerKey, StageConstants, TextureGroupKey, TransformConstants, WorldTransform,
+    RasterizerKey, SamplerKey, SoftnessKind, StageConstants, TextureGroupKey, TransformConstants,
+    WorldTransform,
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawCall, Viewport};
@@ -13,8 +14,8 @@ use crate::scene::{PartLayout, ShadowConstants, ShadowReach, ShortShadows, SunSh
 use crate::state_tables::StateTables;
 use crate::{
     BlendFactor, CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource,
-    PipelineLight, PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates,
-    TextureFilter,
+    PipelineLight, PipelineTexture, RenderPipeline, RenderStates, ScreenArea, Softness,
+    StageStates, TextureFilter,
 };
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
@@ -469,6 +470,27 @@ impl FixedFunctionState {
         (self.surface, self.reflects) = (surface, reflects);
     }
 
+    /** How the next draw is soft, if it can be. What multiplies the picture has no strength that could fade out. */
+    fn softness_kind(&self) -> Option<SoftnessKind> {
+        let fades = matches!(
+            self.render.source_blend,
+            BlendFactor::One | BlendFactor::SourceAlpha | BlendFactor::SourceColor
+        );
+        let is_tested = self.render.z_enable
+            && matches!(
+                self.render.z_function,
+                CompareFunction::Less | CompareFunction::LessEqual
+            );
+        if !fades || !is_tested || self.output.pixel_lighting || self.render.z_write_enable {
+            return None;
+        }
+        match self.render.softness {
+            Softness::Hard => None,
+            Softness::Metres(_) => Some(SoftnessKind::Metres),
+            Softness::SpriteShare(_) => Some(SoftnessKind::SpriteShare),
+        }
+    }
+
     fn prepare_listed_lights(&mut self, device: &GraphicsDevice) {
         let (projection, view) = (self.projection, self.view);
         let selected = self.light_selection.is_some();
@@ -515,12 +537,11 @@ impl FixedFunctionState {
             self.prepare_listed_lights(device);
             self.choose_surface();
         }
-        let is_soft = self.render.softness > 0.0
-            && !self.output.pixel_lighting
-            && !self.render.z_write_enable;
-        let depth = device.world_depth().filter(|_| is_soft);
-        self.output.soft = depth.is_some();
-        if let Some(depth) = depth {
+        self.output.softness = SoftnessKind::Hard;
+        if let Some(kind) = self.softness_kind()
+            && let Some(depth) = device.world_depth()
+        {
+            self.output.softness = kind;
             self.functions().world_depth = Some(depth.clone());
         }
         if self.transforms_dirty {
@@ -668,7 +689,7 @@ impl FixedFunctionState {
                 states.alpha_reference,
                 states.specular_enable,
             ),
-            (states.softness.to_bits(), states.source_blend),
+            (states.softness.value().to_bits(), states.source_blend),
         )
     }
 
@@ -812,7 +833,7 @@ impl FixedFunctionState {
         constants.alpha_reference = self.render.alpha_reference;
         constants.specular_enable = if self.render.specular_enable { 1 } else { 0 };
         constants.no_texture = FixedFunctionConstants::NO_TEXTURE;
-        constants.softness = self.render.softness;
+        constants.softness = self.render.softness.value();
         constants.softens_color = u32::from(self.render.source_blend != BlendFactor::SourceAlpha);
         for stage in 0..STAGE_COUNT {
             constants.point_filters[stage] = Self::point_filters(&self.stages[stage]);
