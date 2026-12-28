@@ -433,8 +433,17 @@ impl FixedFunctionState {
         scene.lights.prepare(device.recorder(), projection, view);
         if let Some((_, group)) = scene.lights.group() {
             let mut recorder = device.recorder().borrow_mut();
+            let glows = scene.lights.glows(fog.end);
             let world = (&world.color, world.size);
-            light.draw(&mut recorder, fog, projection, &viewport, group, world);
+            light.draw(
+                &mut recorder,
+                fog,
+                projection,
+                &viewport,
+                group,
+                &glows,
+                world,
+            );
         }
     }
 

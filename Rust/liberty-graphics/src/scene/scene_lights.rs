@@ -7,7 +7,9 @@ use liberty_platform::LightType;
 
 use crate::fixed_function::LightConstants;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
-use crate::scene::{LightGrid, LightReach, ListedLight, ShadowConstants, SunShadows, Surroundings};
+use crate::scene::{
+    FogGlow, LightGrid, LightReach, ListedLight, ShadowConstants, SunShadows, Surroundings,
+};
 
 /** The buffers a pixel reads: the lights, the cells, the entries of the cells, the curves, what else there is to know
 of the scene, and the light of the sky. */
@@ -257,6 +259,16 @@ impl SceneLights {
             .max_by(|(_, _, one), (_, _, other)| one.total_cmp(other))?;
         self.last_sun = Some(in_world(place));
         Some((index, place))
+    }
+
+    /** What glows in fog that ends at this distance: all lights that shine from somewhere near. */
+    pub fn glows(&self, fog_end: f32) -> Vec<FogGlow> {
+        self.lights
+            .iter()
+            .filter(|listed| listed.light.range <= Self::SUN_RANGE)
+            .filter_map(FogGlow::of)
+            .filter(|glow| glow.is_seen(fog_end))
+            .collect()
     }
 
     /** How bright a light is for the player. */

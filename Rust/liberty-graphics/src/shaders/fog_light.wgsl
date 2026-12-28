@@ -1,6 +1,7 @@
 
-// Lights the fog around the player by the sun. The game gives all of it one colour. Here a share of its light comes from
-// the sun: there is more of it when looking toward the sun, and none behind what stands in its light. Compiled after
+// Lights the fog around the player by the sun and by the lights in it. The game gives all of it one colour. Here a share of its
+// light comes from the sun: there is more of it when looking toward the sun, and none behind what stands in its light. Lamps,
+// explosions and shots glow in the fog around them. Compiled after
 // screen.wgsl and the files of the scene shader, whose maps of the sun's shadows it reads. Where the sun reaches is worked out
 // for half the pixels each way and smoothed. The world, which has the fog itself already, is then changed by it.
 
@@ -21,6 +22,8 @@ struct FogData {
 // How far the player sees, up to the end of the fog, and the share of the fog up to there that the sun reaches.
 @group(3) @binding(2) var seen_distance: texture_2d<f32>;
 @group(3) @binding(3) var fog_sunlit: texture_2d<f32>;
+// The energy that comes from the fog around lights.
+@group(3) @binding(4) var fog_glows: texture_2d<f32>;
 
 // How many places on the way of a look are asked for their light. Of 4 x 4 pixels each asks at others.
 const FOG_STEPS: u32 = 16u;
@@ -40,6 +43,8 @@ const GLARE: f32 = 0.12;
 const GLARE_TINT: f32 = 0.6;
 // The most energy the sun may bring the brightest colour of the fog to.
 const BRIGHTEST_FOG: f32 = 1.3;
+// How bright what stands in the fog is taken to be, as the display shows it. What glows before it is added to that.
+const HULL: f32 = 0.25;
 // By which share of their distance two pixels may differ and still be taken for the same surface.
 const SAME_SURFACE: f32 = 0.1;
 // How much of what is behind it the fog may hide more at one sample of a pixel than at another, for them to be lit alike.
@@ -219,6 +224,70 @@ fn fog_smooth_pixel_main(input: ScreenVertex) -> @location(0) vec4<f32> {
     return vec4<f32>(sum / weights, 0.0, 0.0, 1.0);
 }
 
+struct Glow {
+    @builtin(position) position: vec4<f32>,
+    // Its place before the camera, and at which distance half of its light is left.
+    @location(0) @interpolate(flat) place: vec4<f32>,
+    // Its energy, and how far it shines.
+    @location(1) @interpolate(flat) energy: vec4<f32>,
+};
+
+// How far to both sides a ball is seen in one direction across the picture, as tangents.
+fn seen_across(beside: f32, ahead: f32, radius: f32) -> vec2<f32> {
+    const EVERYWHERE: vec2<f32> = vec2<f32>(-1e3, 1e3);
+    let away = length(vec2<f32>(beside, ahead));
+    if (away <= radius) {
+        return EVERYWHERE;
+    }
+    let middle = atan2(beside, ahead);
+    let half_angle = asin(radius / away);
+    const BESIDE: f32 = 1.57;
+    return vec2<f32>(tan(clamp(middle - half_angle, -BESIDE, BESIDE)), tan(clamp(middle + half_angle, -BESIDE, BESIDE)));
+}
+
+// One of the four corners around what is seen of the glow of a light.
+@vertex
+fn fog_glow_vertex_main(@builtin(vertex_index) corner: u32, @location(0) place: vec4<f32>, @location(1) energy: vec4<f32>) -> Glow {
+    let across = seen_across(place.x, place.z, energy.a);
+    let up = seen_across(place.y, place.z, energy.a);
+    let look = vec2<f32>(select(across.x, across.y, (corner & 1u) != 0u), select(up.x, up.y, (corner & 2u) != 0u));
+    let coordinates = clamp((look - fog.direction.zw) / fog.direction.xy, vec2<f32>(0.0), vec2<f32>(1.0));
+    return Glow(vec4<f32>(coordinates * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0), place, energy);
+}
+
+// The light that the fog along a look scatters toward the camera. A light loses energy with the square of the distance, but shines
+// evenly close by, so that the sum over the way is an arc tangent.
+@fragment
+fn fog_glow_pixel_main(glow: Glow) -> @location(0) vec4<f32> {
+    let look = look_at(glow.position.xy / vec2<f32>(textureDimensions(seen_distance)));
+    let long = length(look);
+    let seen = textureLoad(seen_distance, vec2<u32>(glow.position.xy), 0).r * long;
+    // The nearest place to the light on the way.
+    let nearest = dot(glow.place.xyz, look / long);
+    let beside = dot(glow.place.xyz, glow.place.xyz) - nearest * nearest;
+    let reach = glow.energy.a * glow.energy.a;
+    if (beside >= reach) {
+        discard;
+    }
+    let core = glow.place.w * glow.place.w;
+    let width = sqrt(core + max(beside, 0.0));
+    let half_way = sqrt(reach - max(beside, 0.0));
+    let from_place = max(-nearest, -half_way);
+    let to_place = min(seen - nearest, half_way);
+    if (to_place <= from_place) {
+        discard;
+    }
+    let sum = core / width * (atan(to_place / width) - atan(from_place / width));
+    let fading = 1.0 - beside / reach;
+    let density = 1.0 / (fog.range.y - fog.range.x);
+    let shown = 1.0 - thickness_at(max(glow.place.z, 0.0));
+    let before = to_energy(fog.colour.rgb);
+    let tint = mix(vec3<f32>(1.0), before / max(brightest_of(before), 1e-4), GLARE_TINT);
+    // Dark fog swallows most of the light.
+    let scattering = sqrt(brightest_of(fog.colour.rgb));
+    return vec4<f32>(glow.energy.rgb * tint * (sum * fading * fading * density * shown * scattering), 0.0);
+}
+
 // How much of what is so far away the fog hides.
 fn thickness_at(distance: f32) -> f32 {
     return saturate1((distance - fog.range.x) / (fog.range.y - fog.range.x));
@@ -250,6 +319,7 @@ fn fog_change(input: ScreenVertex, here: f32) -> vec4<f32> {
     let corner = floor(place);
     let share = place - corner;
     var sum = 0.0;
+    var glow = vec3<f32>(0.0);
     var weights = 0.0;
     for (var index = 0; index < 4; index++) {
         let side = vec2<i32>(index & 1, index >> 1u);
@@ -258,6 +328,7 @@ fn fog_change(input: ScreenVertex, here: f32) -> vec4<f32> {
         let apart = abs(textureLoad(seen_distance, pixel, 0).r - here) / (here * SAME_SURFACE + 1.0);
         let weight = (beside.x * beside.y + 1e-3) / (1e-2 + apart * apart);
         sum += textureLoad(fog_sunlit, pixel, 0).r * weight;
+        glow += textureLoad(fog_glows, pixel, 0).rgb * weight;
         weights += weight;
     }
     let reached = sum / weights;
@@ -277,7 +348,9 @@ fn fog_change(input: ScreenVertex, here: f32) -> vec4<f32> {
     let change = brightest_of(own_lit) / max(brightest_of(fog.colour.rgb), 1e-3) - 1.0;
     let only_fog = thickness * thickness * thickness * thickness;
     let added = fog.colour.rgb * ((1.0 - only_fog) * change) + max(lit - own_lit, vec3<f32>(0.0));
-    return vec4<f32>(added * (thickness * fog.amount), 1.0 + only_fog * fog.amount * change);
+    let behind = mix(vec3<f32>(HULL), lit, thickness);
+    let glowing = to_colour(to_energy(behind) + glow / weights) - behind;
+    return vec4<f32>((added * thickness + glowing) * fog.amount, 1.0 + only_fog * fog.amount * change);
 }
 
 @fragment

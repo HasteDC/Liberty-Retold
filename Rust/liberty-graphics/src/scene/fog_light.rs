@@ -1,15 +1,17 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
+use liberty_platform::LightType;
 
 use crate::AntiAliasing;
 use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder, Viewport};
-use crate::scene::SceneLights;
+use crate::scene::{ListedLight, SceneLights};
 use crate::shaders::ShaderCode;
 use crate::world_image::WorldImage;
 
 const DISTANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+const GLOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /** The places of the bind groups of the scene and of the fog, as in the shaders. */
 const SCENE_GROUP: u32 = 2;
 const FOG_GROUP: u32 = 3;
@@ -65,11 +67,65 @@ impl FogConstants {
     }
 }
 
+/** A light that glows in the fog around it. */
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct FogGlow {
+    /** Before the camera. */
+    place: Vec3,
+    half_distance: f32,
+    energy: Vec3,
+    reach: f32,
+}
+
+impl FogGlow {
+    /** Some lamps are many times brighter than white, made at a time when that was as good as white. */
+    const BRIGHTEST: f32 = 4.0;
+    /** How far it glows, in half distances. Farther away it would only change the colour of the whole fog. */
+    const FARTHEST: f32 = 5.5;
+    /** Less than this cannot be seen, as energy that a look across the fog would add up. */
+    const FAINTEST: f32 = 1e-5;
+
+    pub fn of(listed: &ListedLight) -> Option<Self> {
+        let light = &listed.light;
+        // The part of all sides that it shines to.
+        let share = match light.r#type {
+            LightType::Point => 1.0,
+            LightType::Spot => (1.0 - (light.phi * 0.5).cos()) * 0.5,
+            _ => return None,
+        };
+        let near = match &listed.curve {
+            Some(curve) => curve.first().copied().unwrap_or_default(),
+            None => 1.0 / light.constant_attenuation.max(1e-3),
+        };
+        let energy = light.diffuse.truncate() * near.powf(2.2);
+        let energy = energy * (Self::BRIGHTEST / energy.max_element().max(Self::BRIGHTEST)) * share;
+        // What shines from a line does so from a ball that is a little larger.
+        let point = listed.half_distance().max(0.1);
+        let half_distance = point + listed.length * 0.25;
+        Some(Self {
+            place: light.position + light.direction.normalize_or_zero() * (listed.length * 0.5),
+            half_distance,
+            energy: energy * (point / half_distance).sqrt(),
+            reach: (light.range * ListedLight::REACH).min(half_distance * Self::FARTHEST)
+                + listed.length * 0.5,
+        })
+    }
+
+    pub fn is_seen(&self, fog_end: f32) -> bool {
+        self.place.z + self.reach > 0.0
+            && self.place.z - self.reach < fog_end
+            && self.energy.max_element() * self.half_distance / fog_end > Self::FAINTEST
+    }
+}
+
 struct Step {
     pipeline: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
     /** What it draws. The last step draws into the world. */
     target: Option<wgpu::TextureView>,
+    /** Whether it draws the glow of every light, instead of a whole picture. */
+    glows: bool,
 }
 
 /** The light of the sun in the fog around the player, with the shadows of what stands in it. */
@@ -139,6 +195,7 @@ impl FogLight {
         };
         let distance = picture(DISTANCE_FORMAT);
         let (light, smooth) = (picture(LIGHT_FORMAT), picture(LIGHT_FORMAT));
+        let glow = picture(GLOW_FORMAT);
 
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("FogLight"),
@@ -152,7 +209,7 @@ impl FogLight {
             constants_of_step.push(("OTHER_SURFACE", f64::from(u8::from(others))));
             let mut layout = vec![wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -190,6 +247,12 @@ impl FogLight {
             });
             let (target_format, target): (_, Option<&wgpu::TextureView>) = target;
             let module = &module;
+            let glows = target_format == GLOW_FORMAT && target.is_some();
+            let glow_buffers = [Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<FogGlow>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+            })];
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
                 layout: Some(
@@ -201,9 +264,13 @@ impl FogLight {
                 ),
                 vertex: wgpu::VertexState {
                     module,
-                    entry_point: Some("screen_vertex_main"),
+                    entry_point: Some(if glows {
+                        "fog_glow_vertex_main"
+                    } else {
+                        "screen_vertex_main"
+                    }),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: if glows { &glow_buffers } else { &[] },
                 },
                 fragment: Some(wgpu::FragmentState {
                     module,
@@ -214,11 +281,19 @@ impl FogLight {
                     },
                     targets: &[Some(wgpu::ColorTargetState {
                         format: target_format,
-                        blend: target.is_none().then_some(Self::CHANGE),
+                        blend: match target {
+                            None => Some(Self::CHANGE),
+                            Some(_) => glows.then_some(Self::ADD),
+                        },
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
                 primitive: wgpu::PrimitiveState {
+                    topology: if glows {
+                        wgpu::PrimitiveTopology::TriangleStrip
+                    } else {
+                        wgpu::PrimitiveTopology::TriangleList
+                    },
                     cull_mode: None,
                     ..Default::default()
                 },
@@ -238,6 +313,7 @@ impl FogLight {
                     entries: &entries,
                 }),
                 target: target.cloned(),
+                glows,
             }
         };
         let (find, change) = if samples > 1 {
@@ -256,6 +332,7 @@ impl FogLight {
                     (1, &depth, true),
                     (2, &distance, false),
                     (3, &smooth, false),
+                    (4, &glow, false),
                 ],
                 (format, None),
             )
@@ -279,6 +356,12 @@ impl FogLight {
                 &[(2, &distance, false), (3, &light, false)],
                 (LIGHT_FORMAT, Some(&smooth)),
             ),
+            step(
+                "fog_glow_pixel_main",
+                false,
+                &[(2, &distance, false)],
+                (GLOW_FORMAT, Some(&glow)),
+            ),
             changes(false),
         ];
         if samples > 1 {
@@ -286,6 +369,15 @@ impl FogLight {
         }
         Self { constants, steps }
     }
+
+    const ADD: wgpu::BlendState = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent::REPLACE,
+    };
 
     /** Multiplies the world with the alpha of the light, adds its colour, and leaves the alpha of the world. */
     const CHANGE: wgpu::BlendState = wgpu::BlendState {
@@ -302,7 +394,8 @@ impl FogLight {
     };
 
     /** Changes the colour of the fog in the world, which is of this size and has been drawn with this projection. `scene` is
-    the bind group of the lights of the scene. */
+    the bind group of the lights of the scene, and `glows` are those that glow. */
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         recorder: &mut Recorder,
@@ -310,6 +403,7 @@ impl FogLight {
         projection: Mat4,
         viewport: &Viewport,
         scene: &wgpu::BindGroup,
+        glows: &[FogGlow],
         world: (&wgpu::TextureView, [u32; 2]),
     ) {
         let (world, size) = world;
@@ -318,6 +412,11 @@ impl FogLight {
         let constants = FogConstants::new(fog, projection, viewport, frame);
         let queue = recorder.context.queue.clone();
         queue.write_buffer(&self.constants, 0, bytemuck::bytes_of(&constants));
+        let instances = (!glows.is_empty()).then(|| {
+            let device = &recorder.context.device;
+            let bytes = bytemuck::cast_slice(glows);
+            recorder.vertex_ring.upload(device, bytes, 4)
+        });
         for step in &self.steps {
             let shown = step.target.is_none().then_some(viewport);
             let target = step.target.as_ref().unwrap_or(world);
@@ -325,6 +424,12 @@ impl FogLight {
                 pass.set_pipeline(&step.pipeline);
                 pass.set_bind_group(SCENE_GROUP, scene, &[]);
                 pass.set_bind_group(FOG_GROUP, &step.group, &[]);
+                if !step.glows {
+                    pass.draw(0..3, 0..1);
+                } else if let Some((_, buffer, offset)) = &instances {
+                    pass.set_vertex_buffer(0, buffer.slice(*offset..));
+                    pass.draw(0..4, 0..glows.len() as u32);
+                }
             });
         }
     }

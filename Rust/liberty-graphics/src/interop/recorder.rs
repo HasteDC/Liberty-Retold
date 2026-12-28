@@ -608,14 +608,14 @@ impl Recorder {
         self.recorded = true;
     }
 
-    /** Draws over a whole picture with what `bind` sets, or only over the part of the frame a viewport covers. `size` is
-    that of the picture. What is there already is kept in the second case alone. */
+    /** Draws into a picture that is cleared before, or only into the part of the frame a viewport covers, where what is there
+    already is kept. `size` is that of the picture. */
     pub fn draw_picture(
         &mut self,
         target: &wgpu::TextureView,
         size: [u32; 2],
         part: Option<&Viewport>,
-        bind: impl FnOnce(&mut wgpu::RenderPass<'_>),
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) {
         self.end_pass();
         let scale = self.scale;
@@ -648,8 +648,7 @@ impl Recorder {
             let bottom = edge(part.top_left_y + part.height, size[1]);
             pass.set_scissor_rect(left, top, right - left, bottom - top);
         }
-        bind(&mut pass);
-        pass.draw(0..3, 0..1);
+        draw(&mut pass);
         drop(pass);
         self.recorded = true;
     }
