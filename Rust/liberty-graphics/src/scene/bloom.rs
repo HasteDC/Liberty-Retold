@@ -8,7 +8,7 @@ const WORKGROUP: u32 = 8;
 /** The most steps, and the least height of the smallest one in pixels. */
 const MOST_STEPS: u32 = 8;
 const SMALLEST: u32 = 8;
-const STRENGTH: f64 = 0.3;
+const STRENGTH: f64 = 0.075;
 /** How many pixels of a picture 1080 pixels high a light has to be large to glow in full. */
 const FULL_SIZE: u32 = 16;
 
