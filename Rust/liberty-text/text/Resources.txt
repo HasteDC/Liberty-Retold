@@ -1351,6 +1351,8 @@ S 2492 MODERN
 S 2493 ORIGINAL
 S 2494 SUN RAYS
 S 2495 Lets the light of the sun spill over what stands before it. Needs modern lighting.
+S 2496 AMBIENT OCCLUSION
+S 2497 Darkens corners and recesses that little light gets into. Needs modern lighting.
 S 2500 >>> Objective strings
 S 2501 (Optional)
 S 2502  

@@ -1,6 +1,6 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
 use crate::interop::{GpuContext, next_resource_id};
-use crate::scene::{Bloom, FogLight, SunRays};
+use crate::scene::{AmbientOcclusion, Bloom, FogLight, SunRays};
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
 
@@ -19,6 +19,7 @@ pub(crate) struct WorldImage {
     /** What the tone curve turns around. */
     pub bloom: Bloom,
     pub sun_rays: SunRays,
+    pub ambient_occlusion: Option<AmbientOcclusion>,
     /** The light of the sun in fog, if the device can show it. */
     pub fog_light: Option<FogLight>,
     /** Draws the image into the frame, with `group` bound. */
@@ -155,6 +156,9 @@ impl WorldImage {
         let bloom = Bloom::new(context, seen, seen_samples, [width, height], tone_curve);
         let read_depth = (reads_depth && tone_curve).then_some(&depth);
         let sun_rays = SunRays::new(context, seen, read_depth, seen_samples, [width, height]);
+        let ambient_occlusion = read_depth.and_then(|depth| {
+            AmbientOcclusion::new(context, seen, depth, seen_samples, [width, height])
+        });
         let lights = [&bloom.view, &sun_rays.view];
         let (pipeline, group) = Self::frame_pass(context, seen, lights, tone_curve, seen_samples);
         Some(WorldImage {
@@ -167,6 +171,7 @@ impl WorldImage {
             anti_aliasing,
             bloom,
             sun_rays,
+            ambient_occlusion,
             fog_light,
             pipeline,
             group,

@@ -27,7 +27,7 @@ fn toned(colour: vec3<f32>, glowing: vec3<f32>) -> vec3<f32> {
 // brighter than white stays smooth.
 fn displayed(colour: vec4<f32>, glowing: vec3<f32>) -> vec4<f32> {
     if (tone_curve) {
-        return vec4<f32>(toned(colour.rgb, glowing), saturate(colour.a));
+        return vec4<f32>(toned(colour.rgb, glowing), 1.0);
     }
     return saturate(colour);
 }

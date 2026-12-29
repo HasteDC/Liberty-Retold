@@ -1,3 +1,4 @@
+mod ambient_occlusion;
 mod bloom;
 mod fog_light;
 mod light_grid;
@@ -12,6 +13,7 @@ mod sun_shadows;
 mod sun_view;
 mod surroundings;
 
+pub(crate) use ambient_occlusion::*;
 pub(crate) use bloom::*;
 pub use fog_light::SunlitFog;
 pub(crate) use fog_light::*;

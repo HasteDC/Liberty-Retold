@@ -98,6 +98,10 @@ override GRID_FIRST_DEPTH: f32;
 override GRID_SLICES_PER_OCTAVE: f32;
 override CURVE_STEPS: u32;
 override LIGHT_REACH: f32;
+// Whether nothing is seen through this draw. Its alpha then says how much of what is seen is light from all sides, which does not
+// get into corners. The other draws leave less of that, the less is seen through them, as keeping_share in
+// fixed_function_device.rs says.
+override IS_SOLID: bool = false;
 override EVERY_GROUP: u32;
 
 // Whether light adds up by its energy in this draw, as it does in nature, and shines brighter than white.
@@ -458,19 +462,32 @@ fn scene_pixel_main(input: PixelInput, surface: Surface) -> @location(0) vec4<f3
         lamp_light *= LAMP_SHARE * (1.0 - lighting.finish.metalness * lighting.finish.metalness);
         brightest = BRIGHTEST;
     }
-    let energy = energy_of(emissive.rgb) + energy_of(ambient.rgb) * ambient_light + energy_of(diffuse.rgb) * lamp_light;
+    let even = energy_of(ambient.rgb) * ambient_light;
+    let energy = energy_of(emissive.rgb) + even + energy_of(diffuse.rgb) * lamp_light;
     lit.diffuse = vec4<f32>(limited_light(colour_of(energy)), saturate1(diffuse.a) * surface.model_position.w);
     lit.specular = vec4<f32>(limited_light(colour_of(energy_of(specular.rgb) * light.specular)), saturate1(specular.a));
     var colour = textured_pixel(lit);
-    var reflected = light.highlight;
+    var mirrored = vec3<f32>(0.0);
     if (gloss.reflections > 0.0) {
-        reflected += mirrored_sky(gloss, normal, -normalize(surface.view_position));
+        mirrored = mirrored_sky(gloss, normal, -normalize(surface.view_position));
     }
+    let reflected = light.highlight + mirrored;
+    let scattered = colour.rgb;
     if (any(reflected > vec3<f32>(0.0))) {
         colour = vec4<f32>(to_colour(to_energy(colour.rgb) + reflected), colour.a);
     }
     if (linear_light) {
         colour = vec4<f32>(pow(colour.rgb, vec3<f32>(CONTRAST)), colour.a);
     }
-    return finished_pixel(colour, lit);
+    let finished = finished_pixel(colour, lit);
+    if (!IS_SOLID) {
+        return finished;
+    }
+    // A texture may glow by itself, as windows do. What is brighter than all the light on it does.
+    let seen = luminance(to_energy(scattered));
+    let lit_by = min(seen, luminance(to_energy(lit.diffuse.rgb)));
+    let from_all_sides = lit_by * luminance(even) / max(luminance(energy), 1e-4) + luminance(mirrored);
+    let share = from_all_sides / max(seen + luminance(reflected), 1e-4);
+    let fogged = left_in_fog(lit) * luminance(colour.rgb) / max(luminance(finished.rgb), 1e-4);
+    return vec4<f32>(finished.rgb, saturate1(share * fogged));
 }

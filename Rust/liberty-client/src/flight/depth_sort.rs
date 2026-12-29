@@ -1,6 +1,7 @@
 use crate::common::CameraDistances;
 use crate::common::EngineCamera;
 use crate::common::OpenGl;
+use crate::flight::AmbientOcclusion;
 use crate::flight::AsteroidFields;
 use crate::flight::CameraNebula;
 use crate::flight::ClientGameObject;
@@ -325,6 +326,7 @@ impl DepthSortItemLists {
             PlanetaryRings::draw_clouds(&render_camera);
             AsteroidFields::draw(&render_camera);
             self.draw_list(camera, DepthSortListIndex::Nomad, false);
+            AmbientOcclusion::draw(&render_camera);
             return;
         }
 
@@ -355,6 +357,7 @@ impl DepthSortItemLists {
         AsteroidFields::draw(&render_camera);
         self.draw_list(camera, DepthSortListIndex::NomadNebula, false);
         CameraNebula::required_current().draw_clouds(&render_camera);
+        AmbientOcclusion::draw(&render_camera);
         CameraNebula::required_current().light_fog(&render_camera);
     }
     pub fn add(list: DepthSortListIndex, item: &Rc<dyn DepthSortItem>) {

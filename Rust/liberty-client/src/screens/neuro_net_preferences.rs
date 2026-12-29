@@ -229,6 +229,8 @@ impl NeuroNetPreferences {
     pub const IDS_LIGHTING: [StringId; 2] = [StringId(2492), StringId(2493)];
     pub const IDS_OPTION_SUN_RAYS: StringId = StringId(2494);
     pub const IDS_OPTION_SUN_RAYS_TIP: StringId = StringId(2495);
+    pub const IDS_OPTION_AMBIENT_OCCLUSION: StringId = StringId(2496);
+    pub const IDS_OPTION_AMBIENT_OCCLUSION_TIP: StringId = StringId(2497);
     pub const IDS_OPTION_INTERFACE_WIDTH: StringId = StringId(2472);
     pub const IDS_OPTION_INTERFACE_WIDTH_TIP: StringId = StringId(2473);
     pub const IDS_OPTION_CONFINE_TARGET_MARKERS: StringId = StringId(2479);
@@ -1453,7 +1455,7 @@ impl NeuroNetPreferences {
             row..row,
             [run_in_background, Self::performance_metrics_option()],
         );
-        self.add_sun_rays();
+        self.add_modern_lighting();
         if !opened {
             return false;
         }
@@ -1577,20 +1579,30 @@ impl NeuroNetPreferences {
                 .push(options.remove(row));
         }
     }
-    /** After the dust of space, which is switched off at the same detail. */
-    fn add_sun_rays(&self) {
-        let sun_rays = PreferenceOption::new();
-        sun_rays.ids.set(Self::IDS_OPTION_SUN_RAYS);
-        sun_rays.tool_tip_ids.set(Self::IDS_OPTION_SUN_RAYS_TIP);
-        sun_rays.default_percent.set(100);
-        sun_rays.detail_from.set(75);
-        sun_rays.detail_to.set(100);
-        let mut options = self.video_options.borrow_mut();
-        let row = options
+    /** What the modern lighting has beside the lights. After the dust of space, which is switched off at the same detail. */
+    fn add_modern_lighting(&self) {
+        let options = [
+            (Self::IDS_OPTION_SUN_RAYS, Self::IDS_OPTION_SUN_RAYS_TIP),
+            (
+                Self::IDS_OPTION_AMBIENT_OCCLUSION,
+                Self::IDS_OPTION_AMBIENT_OCCLUSION_TIP,
+            ),
+        ]
+        .map(|(name, tip)| {
+            let option = PreferenceOption::new();
+            option.ids.set(name);
+            option.tool_tip_ids.set(tip);
+            option.default_percent.set(100);
+            option.detail_from.set(75);
+            option.detail_to.set(100);
+            option
+        });
+        let mut shown = self.video_options.borrow_mut();
+        let row = shown
             .iter()
             .position(|option| option.ids.get() == SpaceDust::DUST_NAME_TEXT_ID)
-            .map_or(options.len(), |row| row + 1);
-        options.insert(row, sun_rays);
+            .map_or(shown.len(), |row| row + 1);
+        shown.splice(row..row, options);
     }
     fn performance_metrics_option() -> Rc<PreferenceOption> {
         let metrics = PreferenceOption::new();

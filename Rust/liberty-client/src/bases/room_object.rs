@@ -41,6 +41,7 @@ use crate::common::Mouse;
 use crate::common::OpenGl;
 use crate::common::Required;
 use crate::common::ScreenFade;
+use crate::flight::AmbientOcclusion;
 use crate::flight::ModelAnimations;
 use crate::interface::EventIHandler;
 use crate::interface::UserCommand;
@@ -925,6 +926,7 @@ impl RoomObject {
             object.draw_lights(&camera);
         }
 
+        AmbientOcclusion::draw(&camera);
         if Self::are_bulbs_drawn() {
             let bulbs = self.bulbs.borrow().clone();
             LightBulb::draw_all(&bulbs, &camera);

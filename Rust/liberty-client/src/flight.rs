@@ -1,4 +1,5 @@
 mod activate_mode;
+mod ambient_occlusion;
 mod asteroid_billboards;
 mod asteroid_blocks;
 mod asteroid_field;
@@ -211,6 +212,7 @@ mod weapon_group;
 mod weapon_groups;
 
 pub use activate_mode::*;
+pub use ambient_occlusion::*;
 pub use asteroid_billboards::*;
 pub use asteroid_blocks::*;
 pub use asteroid_field::*;

@@ -1098,6 +1098,14 @@ impl RenderPipeline {
         }
     }
 
+    /** Takes light from all sides away where it does not get to, in corners and recesses of all that is drawn already. The
+    projection has to be the one it was drawn with. */
+    pub fn darken_corners(&mut self) {
+        if self.buffers_created {
+            self.state.darken_corners(&self.device);
+        }
+    }
+
     /** Has the light of the sun spill over what stands before it. The world has to be complete and to have its depth still, and
     the projection has to be the one it was drawn with. */
     pub fn spill_sunlight(&mut self) {

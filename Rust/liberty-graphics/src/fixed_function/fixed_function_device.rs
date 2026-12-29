@@ -561,6 +561,26 @@ impl FixedFunctionDevice {
         created
     }
 
+    /** The alpha of the world is the share of what is seen there that is light from all sides. Solid draws of the scene shader
+    say so themselves. Of other draws none is known, and they leave as much of it as is seen through them. */
+    fn keeping_share(blend: Option<wgpu::BlendState>, of_scene: bool) -> Option<wgpu::BlendState> {
+        if blend.is_none() && of_scene {
+            return None;
+        }
+        let left = match blend {
+            Some(_) => wgpu::BlendFactor::OneMinusSrcAlpha,
+            None => wgpu::BlendFactor::Zero,
+        };
+        Some(wgpu::BlendState {
+            color: blend.map_or(wgpu::BlendComponent::REPLACE, |blend| blend.color),
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: left,
+                operation: wgpu::BlendOperation::Add,
+            },
+        })
+    }
+
     fn supported(factor: BlendFactor, source: bool) -> BlendFactor {
         match factor {
             _ if (factor >= BlendFactor::Zero && factor <= BlendFactor::InverseSourceAlpha)
@@ -849,7 +869,16 @@ impl FixedFunctionDevice {
         self.layout(key.vertex_format);
         let buffers = self.layouts[&key.vertex_format].buffers();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
-        let scene_constants = scene.map(|_| SceneLights::shader_constants(&self.context));
+        let scene_constants = scene.map(|_| {
+            let mut constants = SceneLights::shader_constants(&self.context);
+            constants.push(("IS_SOLID", f64::from(u8::from(!key.blend.enable))));
+            constants
+        });
+        let blend_state = if key.color_format == WorldImage::HIGH_RANGE_FORMAT {
+            Self::keeping_share(blend.blend, scene.is_some())
+        } else {
+            blend.blend
+        };
         if key.softness == SoftnessKind::SpriteShare {
             // The shader tests the depth itself, and shows a little of what is behind it.
             depth_stencil.depth_compare = Some(wgpu::CompareFunction::Always);
@@ -927,7 +956,7 @@ impl FixedFunctionDevice {
                         },
                         targets: &[Some(wgpu::ColorTargetState {
                             format: key.color_format,
-                            blend: blend.blend,
+                            blend: blend_state,
                             write_mask: blend.write_mask,
                         })],
                     }),

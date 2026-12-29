@@ -3,6 +3,10 @@ pub(crate) struct ShaderCode;
 impl ShaderCode {
     pub fn load(file: &str) -> &'static str {
         match file {
+            "AmbientOcclusion" => concat!(
+                include_str!("screen.wgsl"),
+                include_str!("ambient_occlusion.wgsl")
+            ),
             "Bloom" => include_str!("bloom.wgsl"),
             "FixedFunction" => include_str!("fixed_function.wgsl"),
             "FogLight" => concat!(
@@ -52,6 +56,7 @@ mod tests {
     #[test]
     fn every_shader_is_valid() {
         for name in [
+            "AmbientOcclusion",
             "Bloom",
             "FixedFunction",
             "FogLight",

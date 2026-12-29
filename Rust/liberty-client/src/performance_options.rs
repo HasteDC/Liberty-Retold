@@ -12,6 +12,7 @@ use crate::common::LodRanges;
 use crate::common::MouseMouseSpeedOption;
 use crate::common::PerformanceMetrics;
 use crate::common::Sound;
+use crate::flight::AmbientOcclusion;
 use crate::flight::AsteroidFields;
 use crate::flight::ClientSolar;
 use crate::flight::CurrentSystem;
@@ -60,6 +61,7 @@ impl PerformanceOptions {
     pub const INTERFACE_WIDTH: &str = "interface_width";
     pub const CONFINE_TARGET_MARKERS: &str = "confine_target_markers";
     pub const SUN_RAYS: &str = "sun_rays";
+    pub const AMBIENT_OCCLUSION: &str = "ambient_occlusion";
     pub fn with_enum_values<R>(f: impl FnOnce(&RefCell<Vec<f32>>) -> R) -> R {
         PERFORMANCE_OPTIONS_ENUM_VALUES.with(f)
     }
@@ -294,6 +296,14 @@ impl PerformanceOptions {
                     Some(Rc::new(|value| SunRays::set_shown(value > 0.5))),
                 ),
                 NeuroNetPreferences::IDS_OPTION_SUN_RAYS,
+                1.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::AMBIENT_OCCLUSION.to_string()),
+                    Some(Rc::new(|value| AmbientOcclusion::set_shown(value > 0.5))),
+                ),
+                NeuroNetPreferences::IDS_OPTION_AMBIENT_OCCLUSION,
                 1.0,
             ),
             Self::option(

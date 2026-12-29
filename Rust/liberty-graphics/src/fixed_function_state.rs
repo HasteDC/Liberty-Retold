@@ -448,6 +448,16 @@ impl FixedFunctionState {
         }
     }
 
+    pub fn darken_corners(&mut self, device: &GraphicsDevice) {
+        if let Some(world) = device.modern_world()
+            && let Some(occlusion) = &world.ambient_occlusion
+        {
+            let mut recorder = device.recorder().borrow_mut();
+            let target = (&world.color, world.size);
+            occlusion.draw(&mut recorder, self.projection, &self.viewport, target);
+        }
+    }
+
     pub fn spill_sunlight(&mut self, device: &GraphicsDevice) {
         let (projection, viewport) = (self.projection, self.viewport);
         let (Some(world), Some(scene)) = (device.modern_world(), &mut self.functions().scene)
