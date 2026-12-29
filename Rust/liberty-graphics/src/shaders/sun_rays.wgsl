@@ -55,11 +55,15 @@ fn light_of(colour: vec4<f32>, depth: f32) -> vec3<f32> {
     return select(vec3<f32>(0.0), energy, depth >= 1.0);
 }
 
-fn kept(id: vec3<u32>, sum: vec3<f32>) {
+// How near to the sun it is, from 0 to 1. What is at 0 does not count and need not be read, which is most of the picture.
+fn nearness(id: vec3<u32>) -> f32 {
+    return saturate(1.0 - away_from_sun(place_of(id)) / SUN_AROUND);
+}
+
+fn kept(id: vec3<u32>, sum: vec3<f32>, near: f32) {
     let energy = sum / 16.0;
     let brightness = max(energy.r, max(energy.g, energy.b));
     let over = clamp(brightness - THRESHOLD, 0.0, MOST_ENERGY) / max(brightness, 1e-4);
-    let near = saturate(1.0 - away_from_sun(place_of(id)) / SUN_AROUND);
     textureStore(result, id.xy, vec4<f32>(energy * sun.colour.rgb * (over * near * near), 1.0));
 }
 
@@ -69,12 +73,17 @@ fn kept_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= textureDimensions(result))) {
         return;
     }
+    let near = nearness(id);
+    if (near == 0.0) {
+        textureStore(result, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
     var sum = vec3<f32>(0.0);
     for (var index = 0u; index < 16u; index++) {
         let pixel = (id.xy * 4u + vec2<u32>(index & 3u, index >> 2u)) * world_scale + (index % world_scale);
         sum += light_of(textureLoad(world, pixel, 0), textureLoad(world_depth, pixel, 0));
     }
-    kept(id, sum);
+    kept(id, sum, near);
 }
 
 @compute @workgroup_size(8, 8)
@@ -83,13 +92,18 @@ fn kept_samples_main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let count = textureNumSamples(world_samples);
+    let near = nearness(id);
+    if (near == 0.0) {
+        textureStore(result, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
     var sum = vec3<f32>(0.0);
     for (var index = 0u; index < 16u; index++) {
         let pixel = id.xy * 4u + vec2<u32>(index & 3u, index >> 2u);
         let sample = (index + (index >> 2u)) % count;
         sum += light_of(textureLoad(world_samples, pixel, sample), textureLoad(world_depth_samples, pixel, sample));
     }
-    kept(id, sum);
+    kept(id, sum, near);
 }
 
 // The mean of what lies on a part of the way to the sun, longer in each pass, so that few looks are as good as all of them
