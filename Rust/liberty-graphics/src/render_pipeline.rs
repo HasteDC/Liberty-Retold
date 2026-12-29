@@ -7,6 +7,7 @@ use indexmap::IndexSet;
 use liberty_files::profile::ProfileSection;
 use liberty_platform::{FrameClock, Log, LogSeverity, PrimitiveType, VertexFormat};
 
+use crate::ShadowQuality;
 use crate::bitmaps::Bitmaps;
 use crate::draw_tracer::{DrawTraceRef, DrawTracer};
 use crate::fixed_function::FixedFunctionConstants;
@@ -1005,6 +1006,11 @@ impl RenderPipeline {
     /** Returns whether the light could be worked out. If not, it can be tried again later. */
     pub fn end_surroundings(&mut self) -> bool {
         self.state.end_surroundings(&self.device)
+    }
+
+    /** The maps are made anew if it is another one than before. */
+    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
+        self.state.set_shadow_quality(quality);
     }
 
     /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`.

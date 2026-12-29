@@ -32,6 +32,7 @@ mod render_states;
 mod scene;
 mod scoped_state;
 mod screen_area;
+mod shadow_quality;
 mod stage_states;
 mod state_tables;
 mod stencil_operation;
@@ -91,6 +92,7 @@ pub use scene::{
 };
 pub use scoped_state::ScopedState;
 pub use screen_area::ScreenArea;
+pub use shadow_quality::ShadowQuality;
 pub use stage_states::StageStates;
 pub use stencil_operation::StencilOperation;
 pub use surface::Surface;

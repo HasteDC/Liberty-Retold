@@ -1345,6 +1345,11 @@ S 2477 SIMPLE
 S 2478 DETAILED
 S 2479 CONFINE TARGET MARKERS
 S 2480 Keep target brackets and off-screen arrows inside the interface width instead of the whole window.
+S 2481 SHADOWS
+S 2482 How finely things throw their shadows in the light of the sun. Needs modern lighting.
+S 2483 LOW
+S 2484 MEDIUM
+S 2485 HIGH
 S 2490 LIGHTING
 S 2491 Chooses how light is drawn: modern lights every pixel by all lights that reach it, original looks as the game did in 2003.
 S 2492 MODERN

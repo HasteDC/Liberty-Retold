@@ -2,6 +2,10 @@
 // What the scene shader reads from textures of the whole scene. OpenGL uses scene_without_maps.wgsl instead.
 
 override SKY_STEPS: f32;
+// At how many places a map is read for the edge of a shadow, or 0 if it depends on what throws it, and whether there are short
+// shadows, as ShadowDetail in sun_view.rs says.
+override SHADOW_LOOKS: i32 = 0;
+override SHORT_SHADOWS: bool = true;
 
 // The sky around the scene, each step half as large as the one before.
 @group(2) @binding(6) var sky_map: texture_cube<f32>;
@@ -28,6 +32,8 @@ const SUN_RADIUS: f32 = 0.035;
 // How many pixels of a map the outline fades out over at least, so that they are not seen, and at most.
 const LEAST_SOFTNESS: f32 = 2.0;
 const MOST_SOFTNESS: f32 = 8.0;
+// How many pixels an edge fades out over that is equally soft everywhere, for one look. Every look stands for as large a part of it.
+const SOFTNESS_PER_LOOK: f32 = 0.75;
 // How often a map is read to find what throws a shadow, and how often for its edge.
 const NEAR_LOOKS: i32 = 16;
 const EDGE_LOOKS: i32 = 32;
@@ -53,28 +59,33 @@ fn sun_reaching_by(index: u32, position: vec3<f32>, normal: vec3<f32>, facing: f
     let at = ((place.xy / place.z - map.xy) / map.z) * vec2<f32>(0.5, -0.5) + 0.5;
     let distances = scene.shadows.distances[index];
     let depth = distances.y / (distances.y - distances.x) * (1.0 - distances.x / place.z);
-    // How far before the surface that lies which may throw a shadow on it.
-    var before = 0.0;
-    var found = 0.0;
-    for (var look = 0; look < NEAR_LOOKS; look++) {
-        let beside = spread_place(look, NEAR_LOOKS) * MOST_SOFTNESS;
-        let near = textureLoad(shadow_maps, vec2<i32>(at * size + beside), index, 0);
-        if (near < depth) {
-            before += place.z - distances.x / (1.0 - near * (distances.y - distances.x) / distances.y);
-            found += 1.0;
+    var looks = SHADOW_LOOKS;
+    var softness = SOFTNESS_PER_LOOK * sqrt(f32(SHADOW_LOOKS));
+    if (SHADOW_LOOKS == 0) {
+        // How far before the surface that lies which may throw a shadow on it.
+        var before = 0.0;
+        var found = 0.0;
+        for (var look = 0; look < NEAR_LOOKS; look++) {
+            let beside = spread_place(look, NEAR_LOOKS) * MOST_SOFTNESS;
+            let near = textureLoad(shadow_maps, vec2<i32>(at * size + beside), index, 0);
+            if (near < depth) {
+                before += place.z - distances.x / (1.0 - near * (distances.y - distances.x) / distances.y);
+                found += 1.0;
+            }
         }
+        if (found == 0.0) {
+            return 1.0;
+        }
+        looks = EDGE_LOOKS;
+        softness = clamp(before / found * SUN_RADIUS / pixel, LEAST_SOFTNESS, MOST_SOFTNESS);
     }
-    if (found == 0.0) {
-        return 1.0;
-    }
-    let softness = clamp(before / found * SUN_RADIUS / pixel, LEAST_SOFTNESS, MOST_SOFTNESS);
     var sum = 0.0;
-    for (var look = 0; look < EDGE_LOOKS; look++) {
-        let beside = spread_place(look, EDGE_LOOKS) * softness / size;
+    for (var look = 0; look < looks; look++) {
+        let beside = spread_place(look, looks) * softness / size;
         sum += textureSampleCompareLevel(shadow_maps, shadow_sampler, at + beside, index, depth);
     }
     // On the outline half of the looks see the sun. What sees less of it is inside, or in a gap too narrow to be seen.
-    return smoothstep(0.5, 1.0, sum / f32(EDGE_LOOKS));
+    return smoothstep(0.5, 1.0, sum / f32(looks));
 }
 
 fn sun_reaching(position: vec3<f32>, normal: vec3<f32>, facing: f32) -> f32 {
@@ -132,7 +143,7 @@ fn short_shadow_by(layer: u32, index: u32, position: vec3<f32>, normal: vec3<f32
 }
 
 fn short_shadow(position: vec3<f32>, normal: vec3<f32>) -> f32 {
-    if (scene.shadows.short.y <= 0.0) {
+    if (!SHORT_SHADOWS || scene.shadows.short.y <= 0.0) {
         return 0.0;
     }
     var left = 1.0;

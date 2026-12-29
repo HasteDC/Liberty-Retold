@@ -13,6 +13,7 @@ use crate::common::Rgba;
 use crate::common::Sound;
 use crate::common::TextAlignment;
 use crate::flight::SpaceDust;
+use crate::flight::SunShadows;
 use crate::interface::BaseRichTextWindow;
 use crate::interface::ButtonControl;
 use crate::interface::ButtonSpec;
@@ -83,7 +84,7 @@ use liberty_game::common::RenderDisplayList;
 use liberty_game::common::RenderDisplayListBase;
 use liberty_game::common::StringId;
 use liberty_game::common::Timing;
-use liberty_graphics::{AntiAliasing, Lighting};
+use liberty_graphics::{AntiAliasing, Lighting, ShadowQuality};
 use liberty_platform::FloatConversion;
 use liberty_platform::Keyboard;
 use liberty_platform::Log;
@@ -150,6 +151,7 @@ pub struct NeuroNetPreferences {
     pub audio_options: RefCell<Vec<Rc<PreferenceOption>>>,
     pub video_options: RefCell<Vec<Rc<PreferenceOption>>>,
     pub option_values_when_shown: RefCell<Vec<f32>>,
+    anti_aliasing_when_shown: Cell<AntiAliasing>,
     pub first_shown_option: Cell<i32>,
     pub shown_page: Cell<PreferencesButton>,
     pub pressed_button: Cell<PreferencesButton>,
@@ -227,6 +229,14 @@ impl NeuroNetPreferences {
     pub const IDS_OPTION_LIGHTING: StringId = StringId(2490);
     pub const IDS_OPTION_LIGHTING_TIP: StringId = StringId(2491);
     pub const IDS_LIGHTING: [StringId; 2] = [StringId(2492), StringId(2493)];
+    pub const IDS_OPTION_SHADOWS: StringId = StringId(2481);
+    pub const IDS_OPTION_SHADOWS_TIP: StringId = StringId(2482);
+    pub const IDS_SHADOWS: [StringId; 4] = [
+        StringId(2466),
+        StringId(2483),
+        StringId(2484),
+        StringId(2485),
+    ];
     pub const IDS_OPTION_SUN_RAYS: StringId = StringId(2494);
     pub const IDS_OPTION_SUN_RAYS_TIP: StringId = StringId(2495);
     pub const IDS_OPTION_AMBIENT_OCCLUSION: StringId = StringId(2496);
@@ -259,13 +269,17 @@ impl NeuroNetPreferences {
     pub const PERF_OPTIONS_FILE: &str = "PerfOptions.ini";
     pub const OPTION_ROW_COUNT: i32 = 14;
     const REMOVED_OPTIONS: [StringId; 3] = [StringId(1671), StringId(1914), StringId(1915)];
-    const CHOICE_OPTIONS: [StringId; 5] = [
+    const CHOICE_OPTIONS: [StringId; 6] = [
         Self::IDS_OPTION_RESOLUTION,
         Self::IDS_OPTION_WINDOW_MODE,
         Self::IDS_OPTION_ANTI_ALIASING,
         Self::IDS_OPTION_LIGHTING,
+        Self::IDS_OPTION_SHADOWS,
         Self::IDS_OPTION_PERFORMANCE_METRICS,
     ];
+    /** From which detail on the modern lighting is of medium and of high quality. Other options go by the same steps. */
+    const MEDIUM_DETAIL: i32 = 50;
+    const HIGH_DETAIL: i32 = 75;
     pub const SCROLLED_ROW_SHIFT: f32 = -0.025;
     pub const KEY_ROW_COUNT: i32 = 12;
     pub const IDS_OPTIONS: StringId = StringId(1272);
@@ -320,6 +334,7 @@ impl NeuroNetPreferences {
             audio_options: RefCell::new(Vec::new()),
             video_options: RefCell::new(Vec::new()),
             option_values_when_shown: RefCell::new(Vec::new()),
+            anti_aliasing_when_shown: Cell::new(AntiAliasing::default()),
             first_shown_option: Cell::new(0),
             shown_page: Cell::new(PreferencesButton::Keys),
             pressed_button: Cell::new(PreferencesButton::Keys),
@@ -684,6 +699,14 @@ impl NeuroNetPreferences {
     }
     fn lighting_name(lighting: Lighting) -> String {
         ResourceStrings::load(Self::IDS_LIGHTING[lighting as usize], 64)
+    }
+    fn shadows_name(quality: ShadowQuality) -> String {
+        ResourceStrings::load(Self::IDS_SHADOWS[quality as usize], 64)
+    }
+    fn chosen_shadows() -> f32 {
+        applied_value(&PerformanceOptions::require_callback(
+            PerformanceOptions::SHADOW_QUALITY,
+        ))
     }
     fn performance_metrics_name(metrics: PerformanceMetrics) -> String {
         ResourceStrings::load(Self::IDS_PERFORMANCE_METRICS[metrics.index()], 64)
@@ -1579,21 +1602,27 @@ impl NeuroNetPreferences {
                 .push(options.remove(row));
         }
     }
-    /** What the modern lighting has beside the lights. After the dust of space, which is switched off at the same detail. */
+    /** What the modern lighting has beside the lights, after the dust of space. */
     fn add_modern_lighting(&self) {
-        let options = [
-            (Self::IDS_OPTION_SUN_RAYS, Self::IDS_OPTION_SUN_RAYS_TIP),
+        let shadows = PreferenceOption::new();
+        shadows.ids.set(Self::IDS_OPTION_SHADOWS);
+        shadows.tool_tip_ids.set(Self::IDS_OPTION_SHADOWS_TIP);
+        shadows.default_percent.set(ShadowQuality::default() as i32);
+        shadows.is_slider.set(true);
+        let [sun_rays, ambient_occlusion] = [
+            (Self::IDS_OPTION_SUN_RAYS, Self::IDS_OPTION_SUN_RAYS_TIP, 0),
             (
                 Self::IDS_OPTION_AMBIENT_OCCLUSION,
                 Self::IDS_OPTION_AMBIENT_OCCLUSION_TIP,
+                Self::MEDIUM_DETAIL,
             ),
         ]
-        .map(|(name, tip)| {
+        .map(|(name, tip, detail)| {
             let option = PreferenceOption::new();
             option.ids.set(name);
             option.tool_tip_ids.set(tip);
             option.default_percent.set(100);
-            option.detail_from.set(75);
+            option.detail_from.set(detail);
             option.detail_to.set(100);
             option
         });
@@ -1602,7 +1631,7 @@ impl NeuroNetPreferences {
             .iter()
             .position(|option| option.ids.get() == SpaceDust::DUST_NAME_TEXT_ID)
             .map_or(shown.len(), |row| row + 1);
-        shown.splice(row..row, options);
+        shown.splice(row..row, [shadows, sun_rays, ambient_occlusion]);
     }
     fn performance_metrics_option() -> Rc<PreferenceOption> {
         let metrics = PreferenceOption::new();
@@ -1733,6 +1762,8 @@ impl NeuroNetPreferences {
             };
         }
         *self.option_values_when_shown.borrow_mut() = values;
+        self.anti_aliasing_when_shown
+            .set(ClientConfig::current().display.anti_aliasing.get());
         Self::stop_test_sounds();
     }
     pub fn restore_row_values(&self) {
@@ -1789,6 +1820,9 @@ impl NeuroNetPreferences {
                 controls.option_toggles[row].state.set(enabled);
                 self.set_check_option(ids, if enabled { 0 } else { 1 }, row_index);
             }
+        }
+        if self.shown_page.get() == PreferencesButton::Video {
+            self.set_anti_aliasing(self.anti_aliasing_when_shown.get());
         }
         Self::stop_test_sounds();
     }
@@ -1912,6 +1946,15 @@ impl NeuroNetPreferences {
                         Self::offered_lighting().len(),
                         Self::lighting_position(lighting),
                         &Self::lighting_name(lighting),
+                    );
+                }
+                Self::IDS_OPTION_SHADOWS => {
+                    let quality = SunShadows::quality_of(Self::chosen_shadows());
+                    controls.show_choice(
+                        row,
+                        ShadowQuality::ALL.len(),
+                        quality as i32,
+                        &Self::shadows_name(quality),
                     );
                 }
                 Self::IDS_OPTION_PERFORMANCE_METRICS => {
@@ -2053,6 +2096,15 @@ impl NeuroNetPreferences {
                 if let Some(&lighting) = Self::offered_lighting().get(value.max(0) as usize) {
                     self.chosen_lighting.set(lighting);
                     self.show_chosen(row, value, &Self::lighting_name(lighting));
+                }
+            }
+            Self::IDS_OPTION_SHADOWS => {
+                if let Some(&quality) = ShadowQuality::ALL.get(value.max(0) as usize) {
+                    set_option_value(
+                        &PerformanceOptions::require_callback(PerformanceOptions::SHADOW_QUALITY),
+                        SunShadows::value_of(quality),
+                    );
+                    self.show_chosen(row, value, &Self::shadows_name(quality));
                 }
             }
             Self::IDS_OPTION_PERFORMANCE_METRICS => {
@@ -2441,6 +2493,13 @@ impl NeuroNetPreferences {
                 self.set_check_option(ids, (value >= start && value <= end) as i32, -1);
             }
         }
+        let shadows = match value {
+            Self::HIGH_DETAIL.. => ShadowQuality::High,
+            Self::MEDIUM_DETAIL.. => ShadowQuality::Medium,
+            _ => ShadowQuality::Low,
+        };
+        self.set_slider_option(Self::IDS_OPTION_SHADOWS, shadows as i32, -1);
+        self.spread_to_anti_aliasing(value >= Self::MEDIUM_DETAIL);
         set_option_value(
             &PerformanceOptions::require_callback("general_graphics"),
             value as f32 * 0.01,
@@ -2452,6 +2511,33 @@ impl NeuroNetPreferences {
             self.layout_rows(StringId::Invalid);
             self.spreading_detail.set(false);
         }
+    }
+    /** Below medium detail edges are smoothed half as finely. Whoever has chosen something else than these two keeps it. */
+    fn spread_to_anti_aliasing(&self, is_fine: bool) {
+        let [from, to] = if is_fine {
+            [AntiAliasing::Msaa2, AntiAliasing::Msaa4]
+        } else {
+            [AntiAliasing::Msaa4, AntiAliasing::Msaa2]
+        };
+        if ClientConfig::current().display.anti_aliasing.get() == from
+            && Self::offered_anti_aliasing().contains(&to)
+        {
+            self.set_anti_aliasing(to);
+        }
+    }
+    /** At once, and without asking whether to keep it: the size of the picture stays. */
+    fn set_anti_aliasing(&self, anti_aliasing: AntiAliasing) {
+        let mode = ClientConfig::current().display.duplicate();
+        if self.apply_options_when_read.get() || mode.anti_aliasing.get() == anti_aliasing {
+            return;
+        }
+        mode.anti_aliasing.set(anti_aliasing);
+        if !self.in_game.get() {
+            BaseSupport::refresh_view();
+        }
+        DisplayManager::set_display_mode(ClientMain::main_window(), &mode);
+        self.chosen_anti_aliasing.set(anti_aliasing);
+        self.display_anti_aliasing.set(anti_aliasing);
     }
     pub fn set_text_resource<T: WindowControl + ?Sized>(control: &Rc<T>, ids: StringId) {
         control.replace_text(Some(&ResourceStrings::load(ids, 64)));
@@ -2496,8 +2582,10 @@ impl NeuroNetPreferences {
             .unwrap_or_else(PreferenceOption::new)
     }
     pub fn get_option_row_value(option: &Rc<PreferenceOption>) -> f32 {
-        if option.ids.get() == Self::IDS_OPTION_PERFORMANCE_METRICS {
-            return PerformanceMetrics::current().value();
+        match option.ids.get() {
+            Self::IDS_OPTION_PERFORMANCE_METRICS => return PerformanceMetrics::current().value(),
+            Self::IDS_OPTION_SHADOWS => return Self::chosen_shadows(),
+            _ => {}
         }
         let Some(callback) = PerformanceOptions::find_callback_ids_name(option.ids.get()) else {
             return -1.0;

@@ -1,5 +1,7 @@
 use glam::{DMat3, DVec2, DVec3, Mat4, Vec3, Vec4};
 
+use crate::ShadowQuality;
+
 /** How the scene is seen from its sun, for the maps of what stands in its light. A sun is a point, so that a shadow
 stays where it is while the player flies past it. Its view is aimed at the player, but only turned again once they
 have moved far from its middle, and its maps move by whole pixels: so no shadow crawls. */
@@ -17,6 +19,13 @@ pub(crate) struct SunView {
 pub(crate) struct ShadowDetail {
     /** The width of a map in pixels. */
     pub size: u32,
+    /** There is a map for every so many of DEPTHS, always for the last one. */
+    step: usize,
+    /** At how many places a map is read for the edge of a shadow, which is equally soft everywhere. If at none, it is found
+    first how far away it is what throws the shadow, and the edge is the softer, the farther. */
+    pub looks: u32,
+    /** Whether small things throw short shadows. */
+    pub short: bool,
 }
 
 impl ShadowDetail {
@@ -30,15 +39,27 @@ impl ShadowDetail {
     /** The share of a sphere that is read from its map alone, as SHADOW_FADE in scene_maps.wgsl. */
     const UNFADED: f64 = 0.9;
 
-    /** The detail for the number in the settings, where 0 is no shadows. */
-    pub fn of(level: u32) -> Option<Self> {
-        let size = match level {
-            0 => return None,
-            1 => 2048,
-            2 => 4096,
-            _ => 6144,
+    pub fn of(quality: ShadowQuality) -> Option<Self> {
+        let (size, step, looks, short) = match quality {
+            ShadowQuality::Off => return None,
+            ShadowQuality::Low => (2048, 2, 4, false),
+            ShadowQuality::Medium => (2048, 1, 8, false),
+            ShadowQuality::High => (4096, 1, 0, true),
         };
-        Some(Self { size })
+        Some(Self {
+            size,
+            step,
+            looks,
+            short,
+        })
+    }
+
+    /** How far into the view the maps reach that there are. */
+    pub fn depths(self) -> impl ExactSizeIterator<Item = f64> {
+        Self::DEPTHS
+            .into_iter()
+            .skip(self.step - 1)
+            .step_by(self.step)
     }
 }
 
@@ -124,7 +145,7 @@ impl SunView {
         // The player may come as much nearer as this before the view is aimed again.
         let least = self.distance * (1.0 - Self::NEARER) * Self::TURNED.cos();
         let mut held = 0.0;
-        ShadowDetail::DEPTHS.into_iter().map_while(move |depth| {
+        detail.depths().map_while(move |depth| {
             // The smallest sphere that holds the view from where the map before ends up to this depth.
             let ahead = ((depth + held) / 2.0 * (1.0 + spread * spread)).min(depth);
             let radius = (depth - ahead).hypot(depth * spread) / ShadowDetail::UNFADED;
@@ -213,20 +234,27 @@ fn falls_into(offset: DVec3, radius: f64, sphere: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{SeenFromSun, ShadowDetail, SunMap, SunView};
+    use crate::ShadowQuality;
     use glam::{DMat3, DVec2, DVec3, Vec4Swizzles};
 
     const SUN: DVec3 = DVec3::new(3000.0, 200.0, -1000.0);
     const PLAYER: DVec3 = DVec3::new(-30000.0, 4000.0, 15000.0);
-    const DETAIL: ShadowDetail = ShadowDetail { size: 4096 };
+    const DETAIL: ShadowDetail = ShadowDetail {
+        size: 4096,
+        step: 1,
+        looks: 0,
+        short: true,
+    };
 
     fn maps(
         view: &SunView,
         player: DVec3,
         looking: f64,
         spread: f64,
+        detail: ShadowDetail,
     ) -> (SeenFromSun, Vec<SunMap>) {
         let seen = view.seen(player, DMat3::from_rotation_y(looking));
-        (seen, view.maps(seen, spread, DETAIL).collect())
+        (seen, view.maps(seen, spread, detail).collect())
     }
 
     #[test]
@@ -240,9 +268,14 @@ mod tests {
         ] {
             let player = PLAYER + moved;
             assert_eq!(SunView::aimed(Some(view), SUN, player), view);
-            for (looking, spread) in [(0.7, 0.8), (2.5, 0.4), (4.0, 1.3)] {
-                let (seen, maps) = maps(&view, player, looking, spread);
-                assert_eq!(maps.len(), 10);
+            let views = [(0.7, 0.8), (2.5, 0.4), (4.0, 1.3)];
+            let details = ShadowQuality::ALL.into_iter().filter_map(ShadowDetail::of);
+            for ((looking, spread), detail) in
+                details.flat_map(|detail| views.map(|view| (view, detail)))
+            {
+                let (seen, maps) = maps(&view, player, looking, spread, detail);
+                assert_eq!(maps.len(), detail.depths().len());
+                assert_eq!(maps.last().unwrap().depth, 4096.0);
                 for step in 0..4000 {
                     let (depth, around) = (step as f64 + 0.5, step as f64 * 2.4);
                     let across = DVec2::from_angle(around) * depth * spread;
@@ -265,8 +298,8 @@ mod tests {
     fn a_map_moves_by_whole_pixels() {
         let view = SunView::aimed(None, SUN, PLAYER);
         let moved = PLAYER + DVec3::new(37.3, -21.9, 55.1);
-        let (_, before) = maps(&view, PLAYER, 0.7, 0.8);
-        let (_, after) = maps(&view, moved, 0.9, 0.8);
+        let (_, before) = maps(&view, PLAYER, 0.7, 0.8, DETAIL);
+        let (_, after) = maps(&view, moved, 0.9, 0.8, DETAIL);
         for (before, after) in before.iter().zip(&after) {
             assert_eq!(before.half_width, after.half_width);
             let pixels = (after.middle - before.middle) / (2.0 * before.pixel);
@@ -278,13 +311,13 @@ mod tests {
     fn a_near_sun_has_fewer_maps() {
         let player = SUN + DVec3::new(0.0, 0.0, 1000.0);
         let view = SunView::aimed(None, SUN, player);
-        assert_eq!(maps(&view, player, 0.0, 0.8).1.len(), 6);
+        assert_eq!(maps(&view, player, 0.0, 0.8, DETAIL).1.len(), 6);
     }
 
     #[test]
     fn what_stands_before_the_sun_reaches_every_map() {
         let view = SunView::aimed(None, SUN, PLAYER);
-        for map in maps(&view, PLAYER, 0.7, 0.8).1 {
+        for map in maps(&view, PLAYER, 0.7, 0.8, DETAIL).1 {
             let to_sun = DVec3::new(0.0, 0.0, -9000.0);
             assert!(map.is_reached(map.center + to_sun, 500.0));
             assert!(!map.is_reached(map.center - to_sun, 500.0));

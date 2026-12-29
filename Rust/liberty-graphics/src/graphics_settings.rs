@@ -19,11 +19,6 @@ impl GraphicsSettings {
         Self::number("Bloom", 1) != 0
     }
 
-    /** How finely things that stand in the light of the sun throw their shadows, from 1 to 3, or 0 for not at all. */
-    pub fn shadows() -> u32 {
-        Self::number("Shadows", 2)
-    }
-
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

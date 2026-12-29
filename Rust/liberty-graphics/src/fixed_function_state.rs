@@ -1,7 +1,6 @@
 use liberty_files::profile::ProfileSection;
 use liberty_platform::{FogMode, Log, LogSeverity, VertexFormat};
 
-use crate::Surface;
 use crate::fixed_function::{
     BlendKey, BoundTexture, DepthStencilKey, DrawConstants, FixedFunctionConstants,
     FixedFunctionDevice, LightConstants, LightingConstants, OutputStates, PixelConstants,
@@ -17,6 +16,7 @@ use crate::{
     PipelineLight, PipelineTexture, RenderPipeline, RenderStates, ScreenArea, Softness,
     StageStates, TextureFilter,
 };
+use crate::{ShadowQuality, Surface};
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
 const STAGE_COUNT: usize = RenderPipeline::STAGE_COUNT;
@@ -55,6 +55,7 @@ pub(crate) struct FixedFunctionState {
     stage_textures: [PipelineTexture; STAGE_COUNT],
     light_slots: Vec<PipelineLight>,
     functions: Option<FixedFunctionDevice>,
+    shadow_quality: ShadowQuality,
     view: Mat4,
     projection: Mat4,
     world: Mat4,
@@ -94,6 +95,7 @@ impl FixedFunctionState {
             stage_textures: std::array::from_fn(|_| PipelineTexture::none()),
             light_slots: Vec::new(),
             functions: None,
+            shadow_quality: ShadowQuality::default(),
             view: Mat4::IDENTITY,
             projection: Mat4::IDENTITY,
             world: Mat4::IDENTITY,
@@ -208,7 +210,7 @@ impl FixedFunctionState {
         self.viewport = viewport;
         self.screen_area = ScreenArea::default();
         if self.functions.is_none() {
-            self.functions = Some(FixedFunctionDevice::new(device));
+            self.functions = Some(FixedFunctionDevice::new(device, self.shadow_quality));
         }
         if !self.functions().is_valid() {
             Log::error("Liberty.Graphics: the fixed function shaders could not be made");
@@ -347,6 +349,13 @@ impl FixedFunctionState {
     pub fn forget_surroundings(&mut self) {
         if let Some(scene) = &self.functions().scene {
             scene.surroundings.forget();
+        }
+    }
+
+    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
+        self.shadow_quality = quality;
+        if let Some(functions) = &mut self.functions {
+            functions.set_shadow_quality(quality);
         }
     }
 

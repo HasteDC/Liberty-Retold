@@ -6,6 +6,7 @@ use std::rc::Rc;
 use bytemuck::Pod;
 use liberty_platform::{Log, LogSeverity, VertexFormat};
 
+use crate::ShadowQuality;
 use crate::copy_place::CopyValues;
 use crate::fixed_function::{
     BlendKey, DepthStencilKey, DrawConstants, FixedFunctionConstants, LightingConstants,
@@ -159,7 +160,7 @@ pub(crate) struct FixedFunctionDevice {
 }
 
 impl FixedFunctionDevice {
-    pub fn new(device: &GraphicsDevice) -> Self {
+    pub fn new(device: &GraphicsDevice, shadows: ShadowQuality) -> Self {
         let context = device.context().clone();
         let gpu = &context.device;
         let shader = |name| {
@@ -234,7 +235,7 @@ impl FixedFunctionDevice {
             .lights_pixels()
             .then(|| {
                 let surroundings = Surroundings::new(&context, &constants_layout, &textures_layout);
-                let shadows = SunShadows::new(&context);
+                let shadows = SunShadows::new(&context, shadows);
                 let lights = SceneLights::new(&context, &surroundings, &shadows);
                 (surroundings, shadows, lights)
             })
@@ -581,6 +582,16 @@ impl FixedFunctionDevice {
         })
     }
 
+    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
+        if let Some(scene) = &mut self.scene
+            && scene.shadows.quality() != quality
+        {
+            scene.shadows = SunShadows::new(&self.context, quality);
+            scene.lights.set_shadow_maps(&scene.shadows);
+            self.pipelines.retain(|key, _| !key.pixel_lighting);
+        }
+    }
+
     fn supported(factor: BlendFactor, source: bool) -> BlendFactor {
         match factor {
             _ if (factor >= BlendFactor::Zero && factor <= BlendFactor::InverseSourceAlpha)
@@ -869,8 +880,9 @@ impl FixedFunctionDevice {
         self.layout(key.vertex_format);
         let buffers = self.layouts[&key.vertex_format].buffers();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
-        let scene_constants = scene.map(|_| {
+        let scene_constants = scene.map(|scene| {
             let mut constants = SceneLights::shader_constants(&self.context);
+            constants.extend(scene.shadows.shader_constants());
             constants.push(("IS_SOLID", f64::from(u8::from(!key.blend.enable))));
             constants
         });

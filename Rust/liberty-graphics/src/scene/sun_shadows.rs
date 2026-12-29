@@ -7,7 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Affine3, DMat3, DVec3, Mat4, Vec3, Vec4};
 use liberty_platform::VertexFormat;
 
-use crate::graphics_settings::GraphicsSettings;
+use crate::ShadowQuality;
 use crate::interop::{GpuContext, Recorder};
 use crate::scene::{SceneLights, SeenFromSun, ShadowDetail, SunMap, SunView};
 use crate::shaders::ShaderCode;
@@ -32,6 +32,7 @@ pub(crate) struct SunShadows {
     context: Rc<GpuContext>,
     pub maps: wgpu::TextureView,
     pub short_maps: wgpu::TextureView,
+    quality: ShadowQuality,
     program: Option<Program>,
     view: Option<SunView>,
     drawing: Option<Drawing>,
@@ -155,10 +156,8 @@ fn mirror() -> DMat3 {
 }
 
 impl SunShadows {
-    pub fn new(context: &Rc<GpuContext>) -> Self {
-        let detail = ShadowDetail::of(GraphicsSettings::shadows())
-            .filter(|_| SceneLights::reads_maps(context));
-        let size = detail.map_or(1, |detail| detail.size);
+    pub fn new(context: &Rc<GpuContext>, quality: ShadowQuality) -> Self {
+        let detail = ShadowDetail::of(quality).filter(|_| SceneLights::reads_maps(context));
         let maps = |size, count: usize| {
             context.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("shadows of the sun"),
@@ -182,10 +181,15 @@ impl SunShadows {
                 ..Default::default()
             })
         };
-        // Short shadows are soft, and need no more than half of the pixels.
-        let (maps, short_maps) = (maps(size, MAPS), maps((size / 2).max(1), SHORT_MAPS.len()));
+        // What is not used is there all the same, as small as it can be. Short shadows are soft, and need no more than half
+        // of the pixels.
+        let used = detail.map_or((1, 1), |detail| (detail.size, detail.depths().len()));
+        let short = detail.filter(|detail| detail.short);
+        let short_size = short.map_or(1, |detail| detail.size / 2);
+        let (maps, short_maps) = (maps(used.0, used.1), maps(short_size, SHORT_MAPS.len()));
         Self {
             context: context.clone(),
+            quality,
             maps: whole(&maps),
             short_maps: whole(&short_maps),
             program: detail.map(|detail| Program::new(&context.device, &maps, &short_maps, detail)),
@@ -193,6 +197,21 @@ impl SunShadows {
             drawing: None,
             drawn_for: 0,
         }
+    }
+
+    pub fn quality(&self) -> ShadowQuality {
+        self.quality
+    }
+
+    /** What the scene shader has to know of the quality when it is compiled, so that it only has what it needs. */
+    pub fn shader_constants(&self) -> Vec<(&'static str, f64)> {
+        let Some(Program { detail, .. }) = &self.program else {
+            return Vec::new();
+        };
+        vec![
+            ("SHADOW_LOOKS", f64::from(detail.looks)),
+            ("SHORT_SHADOWS", f64::from(u8::from(detail.short))),
+        ]
     }
 
     /** Has parts throw shadows until `end`. `sun` is the number of the light and its place, as seen from the camera,
@@ -210,6 +229,7 @@ impl SunShadows {
         if self.drawn_for == submission {
             return None;
         }
+        let short = short.filter(|_| program.detail.short);
         let turn = camera.matrix3.as_dmat3() * mirror();
         let player = camera.translation.as_dvec3();
         let view = SunView::aimed(self.view, player + turn * sun.1.as_dvec3(), player);

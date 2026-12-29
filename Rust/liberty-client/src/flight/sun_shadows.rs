@@ -4,6 +4,7 @@ use crate::flight::NearObjects;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_game::common::ObjectType;
+use liberty_graphics::ShadowQuality;
 use liberty_rendering::interop::RenderHost;
 use std::rc::Rc;
 
@@ -12,6 +13,25 @@ the player, so that the shadow of something behind them does not vanish. */
 pub struct SunShadows;
 
 impl SunShadows {
+    /** The value of the option is the place of a quality in ShadowQuality::ALL. */
+    pub fn set_quality(value: f32) {
+        let quality = Self::quality_of(value);
+        RenderHost::pipeline()
+            .borrow_mut()
+            .set_shadow_quality(quality);
+    }
+
+    pub fn quality_of(value: f32) -> ShadowQuality {
+        ShadowQuality::ALL
+            .get(value.round() as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn value_of(quality: ShadowQuality) -> f32 {
+        quality as usize as f32
+    }
+
     pub fn throw(camera: &Rc<dyn IRenderCamera>) {
         let solars = NearObjects::solars(camera);
         let planets = Self::planets(&solars, camera);

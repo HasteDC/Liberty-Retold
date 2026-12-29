@@ -289,6 +289,15 @@ impl SceneLights {
         listed.light.diffuse.xyz().element_sum() * reaching
     }
 
+    /** Has shaders read other maps from now on. */
+    pub fn set_shadow_maps(&mut self, shadows: &SunShadows) {
+        if let Some(maps) = &mut self.maps {
+            maps.shadows = shadows.maps.clone();
+            maps.short_shadows = shadows.short_maps.clone();
+        }
+        self.set_shadows(ShadowConstants::NONE);
+    }
+
     pub fn set_shadows(&mut self, shadows: ShadowConstants) {
         self.scene.shadows = shadows;
         self.written = None;

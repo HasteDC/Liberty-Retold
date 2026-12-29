@@ -24,6 +24,7 @@ use crate::flight::PlayerControls;
 use crate::flight::SpaceDustSpaceDustDetailOption;
 use crate::flight::StarEffects;
 use crate::flight::SunRays;
+use crate::flight::SunShadows;
 use crate::screens::NeuroNetPreferences;
 use liberty_files::file_systems::FileSystem;
 use liberty_files::ini::IniReader;
@@ -35,7 +36,7 @@ use liberty_game::common::CensusWriter;
 use liberty_game::common::GamePaths;
 use liberty_game::common::RtcSlider;
 use liberty_game::common::StringId;
-use liberty_graphics::{AntiAliasing, Lighting};
+use liberty_graphics::{AntiAliasing, Lighting, ShadowQuality};
 use liberty_platform::WindowMode;
 use liberty_platform::latin1_bytes;
 use liberty_rendering::interop::RenderHost;
@@ -60,6 +61,7 @@ impl PerformanceOptions {
     pub const PERFORMANCE_METRICS: &str = "performance_metrics";
     pub const INTERFACE_WIDTH: &str = "interface_width";
     pub const CONFINE_TARGET_MARKERS: &str = "confine_target_markers";
+    pub const SHADOW_QUALITY: &str = "shadow_quality";
     pub const SUN_RAYS: &str = "sun_rays";
     pub const AMBIENT_OCCLUSION: &str = "ambient_occlusion";
     pub fn with_enum_values<R>(f: impl FnOnce(&RefCell<Vec<f32>>) -> R) -> R {
@@ -289,6 +291,14 @@ impl PerformanceOptions {
                 ),
                 NeuroNetPreferences::IDS_OPTION_CONFINE_TARGET_MARKERS,
                 0.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::SHADOW_QUALITY.to_string()),
+                    Some(Rc::new(SunShadows::set_quality)),
+                ),
+                StringId::None,
+                SunShadows::value_of(ShadowQuality::default()),
             ),
             Self::option(
                 PerformanceOptionsCallbackClassBase::new_rc(
