@@ -16,6 +16,8 @@ pub struct PreferenceOption {
     pub is_slider: Cell<bool>,
     pub gray_in_game: Cell<bool>,
     pub name_only: Cell<bool>,
+    /** Whether it does nothing in the classic style, which does not show it. */
+    pub modern_only: Cell<bool>,
 }
 
 impl PreferenceOption {
@@ -30,6 +32,7 @@ impl PreferenceOption {
             is_slider: Cell::new(false),
             gray_in_game: Cell::new(false),
             name_only: Cell::new(false),
+            modern_only: Cell::new(false),
         })
     }
     pub fn rc(&self) -> Rc<Self> {
@@ -51,6 +54,7 @@ impl PreferenceOption {
         self.is_slider.set(other.is_slider.get());
         self.gray_in_game.set(other.gray_in_game.get());
         self.name_only.set(other.name_only.get());
+        self.modern_only.set(other.modern_only.get());
     }
     pub fn read(&self, ini: &mut IniReader, apply: bool) {
         let count = ini.parameter_count() as i32;

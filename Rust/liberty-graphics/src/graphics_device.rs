@@ -66,6 +66,7 @@ pub(crate) struct GraphicsDevice {
     world: Option<WorldImage>,
     world_bound: bool,
     lighting: Lighting,
+    bloom: bool,
 
     screen_module: wgpu::ShaderModule,
     present_layout: wgpu::BindGroupLayout,
@@ -375,6 +376,7 @@ impl GraphicsDevice {
             world: None,
             world_bound: false,
             lighting: Lighting::default(),
+            bloom: true,
             screen_module,
             present_layout,
             present_pipeline_layout,
@@ -520,7 +522,7 @@ impl GraphicsDevice {
         self.depth_view = Some(depth_texture.create_view(&wgpu::TextureViewDescriptor::default()));
         self.color_texture = Some(color_texture);
         self.depth_texture = Some(depth_texture);
-        self.world = WorldImage::new(&self.context, width, height, anti_aliasing, lighting);
+        self.world = self.make_world(anti_aliasing);
 
         if target_window != 0 && !self.create_swap_chain(target_window) {
             self.destroy_targets();
@@ -528,6 +530,27 @@ impl GraphicsDevice {
         }
         self.bind_targets();
         self.color_view.is_some() && self.depth_view.is_some()
+    }
+
+    fn make_world(&self, anti_aliasing: AntiAliasing) -> Option<WorldImage> {
+        let (width, height) = (self.width, self.height);
+        WorldImage::new(
+            &self.context,
+            width,
+            height,
+            anti_aliasing,
+            self.lighting,
+            self.bloom,
+        )
+    }
+
+    /** Sets whether bright light glows. Not to be called while the world is drawn. */
+    pub fn set_bloom(&mut self, shown: bool) {
+        if std::mem::replace(&mut self.bloom, shown) != shown
+            && let Some(world) = &self.world
+        {
+            self.world = self.make_world(world.anti_aliasing);
+        }
     }
 
     pub fn begin_world(&mut self) {

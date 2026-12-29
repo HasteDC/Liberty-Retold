@@ -8,6 +8,7 @@ use std::cell::Cell;
 
 thread_local! {
     static FRAME_TIMING_FRAME_RATE_CAP: Cell<f32> = const { Cell::new(200.0) };
+    static FRAME_TIMING_FRAME_RATE_LIMIT: Cell<f32> = const { Cell::new(0.0) };
     static FRAME_TIMING_TOTAL_TIME: Cell<f64> = Cell::new(Default::default());
     static FRAME_TIMING_CLAMPED_DELTA: Cell<f64> = Cell::new(Default::default());
     static FRAME_TIMING_FRAME_COUNT: Cell<i32> = Cell::new(Default::default());
@@ -22,11 +23,20 @@ thread_local! {
 pub struct FrameTiming;
 
 impl FrameTiming {
+    /** No higher than 200: the physics takes no shorter steps, and with more of them everything would fly faster. */
     pub fn frame_rate_cap() -> f32 {
         FRAME_TIMING_FRAME_RATE_CAP.with(Cell::get)
     }
     pub fn set_frame_rate_cap(value: f32) {
         FRAME_TIMING_FRAME_RATE_CAP.with(|cell| cell.set(value));
+    }
+    /** The limit that the player has chosen, or 0. */
+    pub fn set_frame_rate_limit(value: f32) {
+        FRAME_TIMING_FRAME_RATE_LIMIT.set(value);
+    }
+    fn highest_frame_rate() -> f32 {
+        let (cap, limit) = (Self::frame_rate_cap(), FRAME_TIMING_FRAME_RATE_LIMIT.get());
+        if limit > 0.0 { cap.min(limit) } else { cap }
     }
     pub const SLOWEST_FRAME_RATE: f64 = 1.0;
     pub fn clamped_delta() -> f64 {
@@ -129,7 +139,7 @@ impl FrameTiming {
         });
         Self::set_rendering(false);
 
-        let mut seconds = FrameClock::wait_frame(1.0 / f64::from(Self::frame_rate_cap()));
+        let mut seconds = FrameClock::wait_frame(1.0 / f64::from(Self::highest_frame_rate()));
 
         if seconds >= 1.0 / Self::SLOWEST_FRAME_RATE {
             seconds = 1.0 / Self::SLOWEST_FRAME_RATE;

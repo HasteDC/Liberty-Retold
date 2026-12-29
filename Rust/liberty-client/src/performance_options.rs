@@ -7,6 +7,7 @@ use crate::common::DisplayManagerDitherControlCallback;
 use crate::common::DisplayManagerGammaCallback;
 use crate::common::DisplayManagerMipFilterControlCallback;
 use crate::common::DisplayMode;
+use crate::common::FrameTiming;
 use crate::common::InterfaceWidth;
 use crate::common::LodRanges;
 use crate::common::MouseMouseSpeedOption;
@@ -25,6 +26,7 @@ use crate::flight::SpaceDustSpaceDustDetailOption;
 use crate::flight::StarEffects;
 use crate::flight::SunRays;
 use crate::flight::SunShadows;
+use crate::flight::VolumetricLight;
 use crate::screens::NeuroNetPreferences;
 use liberty_files::file_systems::FileSystem;
 use liberty_files::ini::IniReader;
@@ -62,8 +64,27 @@ impl PerformanceOptions {
     pub const INTERFACE_WIDTH: &str = "interface_width";
     pub const CONFINE_TARGET_MARKERS: &str = "confine_target_markers";
     pub const SHADOW_QUALITY: &str = "shadow_quality";
+    pub const SHADOW_DISTANCE: &str = "shadow_distance";
+    pub const ASTEROID_SHADOWS: &str = "asteroid_shadows";
+    pub const VOLUMETRIC_LIGHTING: &str = "volumetric_lighting";
+    pub const BLOOM: &str = "bloom";
+    pub const NEBULA_CLOUDS: &str = "nebula_clouds";
+    pub const V_SYNC: &str = "v_sync";
+    pub const FRAME_RATE_LIMIT: &str = "frame_rate_limit";
     pub const SUN_RAYS: &str = "sun_rays";
     pub const AMBIENT_OCCLUSION: &str = "ambient_occlusion";
+    /** Options of the original game that are always at their best. What an older file says of them is passed over. */
+    const ALWAYS_BEST: [&str; 9] = [
+        "AtmosphereMaterialConfig",
+        "level_of_detail",
+        "use_environment_maps",
+        "high_detail_textures",
+        "rtc_performance",
+        "Asteroids",
+        "generic_effect_perf",
+        "SunEffect",
+        "star_sphere",
+    ];
     pub fn with_enum_values<R>(f: impl FnOnce(&RefCell<Vec<f32>>) -> R) -> R {
         PERFORMANCE_OPTIONS_ENUM_VALUES.with(f)
     }
@@ -181,30 +202,6 @@ impl PerformanceOptions {
             ),
             Self::option(
                 PerformanceOptionsCallbackClassBase::new_rc(
-                    Some("general_graphics".to_string()),
-                    None,
-                ),
-                StringId::None,
-                0.0,
-            ),
-            Self::option(
-                PerformanceOptionsCallbackClassBase::new_rc(
-                    Some("advanced_graphics".to_string()),
-                    None,
-                ),
-                StringId::None,
-                0.0,
-            ),
-            Self::option(
-                PerformanceOptionsCallbackClassBase::new_rc(
-                    Some("default_graphics".to_string()),
-                    None,
-                ),
-                StringId::None,
-                0.0,
-            ),
-            Self::option(
-                PerformanceOptionsCallbackClassBase::new_rc(
                     Some("skip_transition_scripts".to_string()),
                     Some(Rc::new(ScriptSequence::set_transition_scripts)),
                 ),
@@ -269,7 +266,7 @@ impl PerformanceOptions {
                     Some(Self::PERFORMANCE_METRICS.to_string()),
                     Some(Rc::new(PerformanceMetrics::set_value)),
                 ),
-                StringId::None,
+                NeuroNetPreferences::IDS_OPTION_PERFORMANCE_METRICS,
                 0.0,
             ),
             Self::option(
@@ -297,8 +294,58 @@ impl PerformanceOptions {
                     Some(Self::SHADOW_QUALITY.to_string()),
                     Some(Rc::new(SunShadows::set_quality)),
                 ),
-                StringId::None,
-                SunShadows::value_of(ShadowQuality::default()),
+                NeuroNetPreferences::IDS_OPTION_SHADOWS,
+                ShadowQuality::default() as usize as f32,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::SHADOW_DISTANCE.to_string()),
+                    Some(Rc::new(SunShadows::set_distance)),
+                ),
+                NeuroNetPreferences::IDS_OPTION_SHADOW_DISTANCE,
+                4.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::ASTEROID_SHADOWS.to_string()),
+                    Some(Rc::new(|value| SunShadows::set_asteroids(value > 0.5))),
+                ),
+                NeuroNetPreferences::IDS_OPTION_ASTEROID_SHADOWS,
+                1.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::VOLUMETRIC_LIGHTING.to_string()),
+                    Some(Rc::new(|value| VolumetricLight::set_shown(value > 0.5))),
+                ),
+                NeuroNetPreferences::IDS_OPTION_VOLUMETRIC_LIGHTING,
+                1.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::BLOOM.to_string()),
+                    Some(Rc::new(|value| {
+                        RenderHost::pipeline().borrow_mut().set_bloom(value > 0.5)
+                    })),
+                ),
+                NeuroNetPreferences::IDS_OPTION_BLOOM,
+                1.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::V_SYNC.to_string()),
+                    Some(Rc::new(|value| DisplayManager::set_synced(value > 0.5))),
+                ),
+                NeuroNetPreferences::IDS_OPTION_V_SYNC,
+                1.0,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::FRAME_RATE_LIMIT.to_string()),
+                    Some(Rc::new(FrameTiming::set_frame_rate_limit)),
+                ),
+                NeuroNetPreferences::IDS_OPTION_FRAME_RATE_LIMIT,
+                0.0,
             ),
             Self::option(
                 PerformanceOptionsCallbackClassBase::new_rc(
@@ -351,7 +398,7 @@ impl PerformanceOptions {
             ),
             Self::option(
                 PerformanceOptionsCallbackClassBase::new_rc(
-                    Some("Nebula".to_string()),
+                    Some(Self::NEBULA_CLOUDS.to_string()),
                     Some(Rc::new(Nebulae::set_detail)),
                 ),
                 NeuroNetPreferences::IDS_OPTION_NEBULA,
@@ -453,6 +500,17 @@ impl PerformanceOptions {
             )
         })
     }
+    pub fn value(ids_name: StringId) -> f32 {
+        Self::require_callback_ids_name(ids_name).applied()
+    }
+    pub fn set_value(ids_name: StringId, value: f32) {
+        Self::require_callback_ids_name(ids_name).set(value);
+    }
+    pub fn set_best() {
+        for name in Self::ALWAYS_BEST {
+            Self::require_callback(name).set(1.0);
+        }
+    }
     pub fn load(file: &str, display: &DisplayMode) {
         let mut ini = IniReader::new();
         if !ini.open(&Self::get_path(file)) {
@@ -471,6 +529,7 @@ impl PerformanceOptions {
                     let value = ini.get_float(0);
                     if let Some(callback) = Self::find_callback(Some(ini.name()))
                         && value >= 0.0
+                        && !Self::ALWAYS_BEST.contains(&ini.name())
                     {
                         callback
                             .performance_options_callback_class_base()
@@ -521,13 +580,10 @@ impl PerformanceOptions {
         text += "[PerfOptions]\r\n";
         for callback in &callbacks {
             let base = callback.performance_options_callback_class_base();
+            let name = base.name.as_deref().unwrap_or("");
             let value = base.applied.get();
-            if value >= 0.0 {
-                text += &format!(
-                    "{} = {:.2}\r\n",
-                    base.name.as_deref().unwrap_or(""),
-                    value as f64
-                );
+            if value >= 0.0 && !Self::ALWAYS_BEST.contains(&name) {
+                text += &format!("{name} = {:.2}\r\n", value as f64);
             }
         }
         text += "\r\n[Display]\r\n";
@@ -613,6 +669,15 @@ pub trait PerformanceOptionsCallbackClass: Any {
     }
     fn delete(&self) {
         performance_options_callback_class_delete(self)
+    }
+    fn applied(&self) -> f32 {
+        self.performance_options_callback_class_base().applied.get()
+    }
+    fn set(&self, value: f32) {
+        self.performance_options_callback_class_base()
+            .value
+            .set(value);
+        self.update();
     }
     fn update(&self) {
         let base = self.performance_options_callback_class_base();

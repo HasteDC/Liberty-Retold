@@ -13,6 +13,7 @@ use crate::flight::ObjectKind;
 use crate::flight::ObjectLod;
 use crate::flight::PlanetaryRings;
 use crate::flight::StarEffects;
+use crate::flight::VolumetricLight;
 use crate::flight::client_game_object::ClientObjectCast;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
@@ -358,7 +359,7 @@ impl DepthSortItemLists {
         self.draw_list(camera, DepthSortListIndex::NomadNebula, false);
         CameraNebula::required_current().draw_clouds(&render_camera);
         AmbientOcclusion::draw(&render_camera);
-        CameraNebula::required_current().light_fog(&render_camera);
+        VolumetricLight::draw(&render_camera);
     }
     pub fn add(list: DepthSortListIndex, item: &Rc<dyn DepthSortItem>) {
         DEPTH_SORT_LISTS_2.with(|cell| cell.borrow_mut()[list as usize].push(item.clone()));

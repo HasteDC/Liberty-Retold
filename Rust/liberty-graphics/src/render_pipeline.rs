@@ -7,7 +7,7 @@ use indexmap::IndexSet;
 use liberty_files::profile::ProfileSection;
 use liberty_platform::{FrameClock, Log, LogSeverity, PrimitiveType, VertexFormat};
 
-use crate::ShadowQuality;
+use crate::ShadowSettings;
 use crate::bitmaps::Bitmaps;
 use crate::draw_tracer::{DrawTraceRef, DrawTracer};
 use crate::fixed_function::FixedFunctionConstants;
@@ -1008,9 +1008,28 @@ impl RenderPipeline {
         self.state.end_surroundings(&self.device)
     }
 
-    /** The maps are made anew if it is another one than before. */
-    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
-        self.state.set_shadow_quality(quality);
+    /** Holds from the next time that shadows are thrown. The maps are made anew if anything differs from before. */
+    pub fn set_shadows(&mut self, settings: ShadowSettings) {
+        self.state.set_shadows(settings);
+    }
+
+    /** Sets whether every frame waits for the monitor (1) or not (0). */
+    pub fn set_sync_interval(&mut self, interval: u32) {
+        self.sync_interval = if FrameClock::fixed_frame_seconds() > 0.0 {
+            0
+        } else {
+            interval.min(1)
+        };
+    }
+
+    /** Sets whether bright light glows. Not to be called while the world is drawn. */
+    pub fn set_bloom(&mut self, shown: bool) {
+        self.device.set_bloom(shown);
+    }
+
+    /** Whether the graphics card is a part of the processor, and has to share its memory. */
+    pub fn is_integrated(&self) -> bool {
+        self.device.context().adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu
     }
 
     /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`.
@@ -1320,11 +1339,7 @@ impl RenderPipeline {
         }
 
         let flip = requested.flip && !self.options.broken_flip;
-        self.sync_interval = if FrameClock::fixed_frame_seconds() > 0.0 {
-            0
-        } else {
-            requested.presentation_interval.min(1)
-        };
+        self.set_sync_interval(requested.presentation_interval);
 
         self.buffers = BuffersInfo {
             width: requested.width,

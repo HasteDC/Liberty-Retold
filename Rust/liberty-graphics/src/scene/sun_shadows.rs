@@ -7,16 +7,16 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Affine3, DMat3, DVec3, Mat4, Vec3, Vec4};
 use liberty_platform::VertexFormat;
 
-use crate::ShadowQuality;
+use crate::ShadowSettings;
 use crate::interop::{GpuContext, Recorder};
 use crate::scene::{SceneLights, SeenFromSun, ShadowDetail, SunMap, SunView};
 use crate::shaders::ShaderCode;
 
 const MAPS: usize = ShadowDetail::DEPTHS.len();
 const PLANETS: usize = 2;
-/** The maps that there are a second time, for short shadows alone. In a map only what is nearest to the sun is seen, so
-something far away would hide what is close by. As SHORT_MAPS in scene_maps.wgsl. */
-const SHORT_MAPS: [usize; 3] = [5, 7, 8];
+/** So many maps there are a second time, for short shadows alone. In a map only what is nearest to the sun is seen, so
+something far away would hide what is close by. */
+const SHORT_MAPS: usize = 3;
 
 /** Shadows that fade out behind what throws them, as those of small things do: up to this length in metres, and with this
 share of the light of the sun taken at most. */
@@ -32,7 +32,7 @@ pub(crate) struct SunShadows {
     context: Rc<GpuContext>,
     pub maps: wgpu::TextureView,
     pub short_maps: wgpu::TextureView,
-    quality: ShadowQuality,
+    settings: ShadowSettings,
     program: Option<Program>,
     view: Option<SunView>,
     drawing: Option<Drawing>,
@@ -156,8 +156,8 @@ fn mirror() -> DMat3 {
 }
 
 impl SunShadows {
-    pub fn new(context: &Rc<GpuContext>, quality: ShadowQuality) -> Self {
-        let detail = ShadowDetail::of(quality).filter(|_| SceneLights::reads_maps(context));
+    pub fn new(context: &Rc<GpuContext>, settings: ShadowSettings) -> Self {
+        let detail = ShadowDetail::of(settings).filter(|_| SceneLights::reads_maps(context));
         let maps = |size, count: usize| {
             context.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("shadows of the sun"),
@@ -186,10 +186,10 @@ impl SunShadows {
         let used = detail.map_or((1, 1), |detail| (detail.size, detail.depths().len()));
         let short = detail.filter(|detail| detail.short);
         let short_size = short.map_or(1, |detail| detail.size / 2);
-        let (maps, short_maps) = (maps(used.0, used.1), maps(short_size, SHORT_MAPS.len()));
+        let (maps, short_maps) = (maps(used.0, used.1), maps(short_size, SHORT_MAPS));
         Self {
             context: context.clone(),
-            quality,
+            settings,
             maps: whole(&maps),
             short_maps: whole(&short_maps),
             program: detail.map(|detail| Program::new(&context.device, &maps, &short_maps, detail)),
@@ -199,18 +199,22 @@ impl SunShadows {
         }
     }
 
-    pub fn quality(&self) -> ShadowQuality {
-        self.quality
+    pub fn settings(&self) -> ShadowSettings {
+        self.settings
     }
 
-    /** What the scene shader has to know of the quality when it is compiled, so that it only has what it needs. */
+    /** What the scene shader has to know of them when it is compiled, so that it only has what it needs. */
     pub fn shader_constants(&self) -> Vec<(&'static str, f64)> {
         let Some(Program { detail, .. }) = &self.program else {
             return Vec::new();
         };
+        let [first, second, third] = detail.short_maps().map(|map| map as f64);
         vec![
             ("SHADOW_LOOKS", f64::from(detail.looks)),
             ("SHORT_SHADOWS", f64::from(u8::from(detail.short))),
+            ("SHORT_MAP_1", first),
+            ("SHORT_MAP_2", second),
+            ("SHORT_MAP_3", third),
         ]
     }
 
@@ -307,7 +311,8 @@ impl SunShadows {
         let length = f64::from(drawing.short?.length);
         let offset = drawing.seen.turn * mirror() * place.as_dvec3();
         let radius = f64::from(radius);
-        let reached = SHORT_MAPS
+        let short_maps = self.program.as_ref()?.detail.short_maps();
+        let reached = short_maps
             .iter()
             .filter_map(|&map| drawing.maps.get(map))
             .enumerate()
@@ -386,7 +391,8 @@ impl SunShadows {
         self.draw_maps(recorder, program, &drawing, &mut parts, maps);
         if drawing.short.is_some() {
             let mut parts = std::mem::take(&mut drawing.short_parts);
-            let maps = SHORT_MAPS.into_iter().zip(&program.short_layers);
+            let short_maps = program.detail.short_maps().into_iter();
+            let maps = short_maps.zip(&program.short_layers);
             let maps = maps.filter(|(map, _)| *map < drawing.maps.len());
             self.draw_maps(recorder, program, &drawing, &mut parts, maps);
         }

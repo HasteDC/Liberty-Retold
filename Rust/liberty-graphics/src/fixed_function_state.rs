@@ -16,7 +16,7 @@ use crate::{
     PipelineLight, PipelineTexture, RenderPipeline, RenderStates, ScreenArea, Softness,
     StageStates, TextureFilter,
 };
-use crate::{ShadowQuality, Surface};
+use crate::{ShadowSettings, Surface};
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
 const STAGE_COUNT: usize = RenderPipeline::STAGE_COUNT;
@@ -55,7 +55,7 @@ pub(crate) struct FixedFunctionState {
     stage_textures: [PipelineTexture; STAGE_COUNT],
     light_slots: Vec<PipelineLight>,
     functions: Option<FixedFunctionDevice>,
-    shadow_quality: ShadowQuality,
+    shadow_settings: ShadowSettings,
     view: Mat4,
     projection: Mat4,
     world: Mat4,
@@ -95,7 +95,7 @@ impl FixedFunctionState {
             stage_textures: std::array::from_fn(|_| PipelineTexture::none()),
             light_slots: Vec::new(),
             functions: None,
-            shadow_quality: ShadowQuality::default(),
+            shadow_settings: ShadowSettings::default(),
             view: Mat4::IDENTITY,
             projection: Mat4::IDENTITY,
             world: Mat4::IDENTITY,
@@ -210,7 +210,7 @@ impl FixedFunctionState {
         self.viewport = viewport;
         self.screen_area = ScreenArea::default();
         if self.functions.is_none() {
-            self.functions = Some(FixedFunctionDevice::new(device, self.shadow_quality));
+            self.functions = Some(FixedFunctionDevice::new(device, self.shadow_settings));
         }
         if !self.functions().is_valid() {
             Log::error("Liberty.Graphics: the fixed function shaders could not be made");
@@ -352,11 +352,8 @@ impl FixedFunctionState {
         }
     }
 
-    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
-        self.shadow_quality = quality;
-        if let Some(functions) = &mut self.functions {
-            functions.set_shadow_quality(quality);
-        }
+    pub fn set_shadows(&mut self, settings: ShadowSettings) {
+        self.shadow_settings = settings;
     }
 
     pub fn begin_shadows(
@@ -367,6 +364,8 @@ impl FixedFunctionState {
     ) -> bool {
         let (wide, high) = (self.projection.x_axis.x, self.projection.y_axis.y);
         let spread = wide.recip().hypot(high.recip());
+        let settings = self.shadow_settings;
+        self.functions().set_shadows(settings);
         let Some(scene) = &mut self.functions().scene else {
             return false;
         };

@@ -1,6 +1,6 @@
 use glam::{DMat3, DVec2, DVec3, Mat4, Vec3, Vec4};
 
-use crate::ShadowQuality;
+use crate::{ShadowQuality, ShadowSettings};
 
 /** How the scene is seen from its sun, for the maps of what stands in its light. A sun is a point, so that a shadow
 stays where it is while the player flies past it. Its view is aimed at the player, but only turned again once they
@@ -19,7 +19,9 @@ pub(crate) struct SunView {
 pub(crate) struct ShadowDetail {
     /** The width of a map in pixels. */
     pub size: u32,
-    /** There is a map for every so many of DEPTHS, always for the last one. */
+    /** How many of DEPTHS are reached. */
+    count: usize,
+    /** There is a map for every so many of them, always for the last one. */
     step: usize,
     /** At how many places a map is read for the edge of a shadow, which is equally soft everywhere. If at none, it is found
     first how far away it is what throws the shadow, and the edge is the softer, the farther. */
@@ -39,26 +41,34 @@ impl ShadowDetail {
     /** The share of a sphere that is read from its map alone, as SHADOW_FADE in scene_maps.wgsl. */
     const UNFADED: f64 = 0.9;
 
-    pub fn of(quality: ShadowQuality) -> Option<Self> {
-        let (size, step, looks, short) = match quality {
+    pub fn of(settings: ShadowSettings) -> Option<Self> {
+        let (size, step, looks) = match settings.quality {
             ShadowQuality::Off => return None,
-            ShadowQuality::Low => (2048, 2, 4, false),
-            ShadowQuality::Medium => (2048, 1, 8, false),
-            ShadowQuality::High => (4096, 1, 0, true),
+            ShadowQuality::Low => (2048, 2, 4),
+            ShadowQuality::Medium => (2048, 1, 8),
+            ShadowQuality::High => (4096, 1, 0),
         };
+        let reached = |depth: &&f64| **depth <= settings.distance;
         Some(Self {
             size,
+            count: Self::DEPTHS.iter().filter(reached).count().max(1),
             step,
             looks,
-            short,
+            short: settings.short,
         })
+    }
+
+    /** Which of the maps there are a second time for short shadows, beginning with the one that holds what is nearest. */
+    pub fn short_maps(self) -> [usize; 3] {
+        if self.step == 1 { [5, 7, 8] } else { [2, 3, 4] }
     }
 
     /** How far into the view the maps reach that there are. */
     pub fn depths(self) -> impl ExactSizeIterator<Item = f64> {
         Self::DEPTHS
             .into_iter()
-            .skip(self.step - 1)
+            .take(self.count)
+            .skip((self.count - 1) % self.step)
             .step_by(self.step)
     }
 }
@@ -234,13 +244,14 @@ fn falls_into(offset: DVec3, radius: f64, sphere: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{SeenFromSun, ShadowDetail, SunMap, SunView};
-    use crate::ShadowQuality;
+    use crate::{ShadowQuality, ShadowSettings};
     use glam::{DMat3, DVec2, DVec3, Vec4Swizzles};
 
     const SUN: DVec3 = DVec3::new(3000.0, 200.0, -1000.0);
     const PLAYER: DVec3 = DVec3::new(-30000.0, 4000.0, 15000.0);
     const DETAIL: ShadowDetail = ShadowDetail {
         size: 4096,
+        count: 10,
         step: 1,
         looks: 0,
         short: true,
@@ -269,7 +280,12 @@ mod tests {
             let player = PLAYER + moved;
             assert_eq!(SunView::aimed(Some(view), SUN, player), view);
             let views = [(0.7, 0.8), (2.5, 0.4), (4.0, 1.3)];
-            let details = ShadowQuality::ALL.into_iter().filter_map(ShadowDetail::of);
+            let details = ShadowQuality::ALL.into_iter().filter_map(|quality| {
+                ShadowDetail::of(ShadowSettings {
+                    quality,
+                    ..Default::default()
+                })
+            });
             for ((looking, spread), detail) in
                 details.flat_map(|detail| views.map(|view| (view, detail)))
             {
@@ -290,6 +306,20 @@ mod tests {
                     assert!(clip.x.abs() <= 1.0 && clip.y.abs() <= 1.0, "{clip}");
                     assert!((-0.001..=1.001).contains(&clip.z), "{clip}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_map_reaches_the_distance() {
+        for quality in [ShadowQuality::Low, ShadowQuality::Medium] {
+            for distance in [1024.0, 2048.0, 4096.0] {
+                let detail = ShadowDetail::of(ShadowSettings {
+                    quality,
+                    distance,
+                    short: false,
+                });
+                assert_eq!(detail.unwrap().depths().last(), Some(distance));
             }
         }
     }

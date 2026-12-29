@@ -1,5 +1,4 @@
 use crate::AntiAliasing;
-use crate::graphics_settings::GraphicsSettings;
 use crate::interop::{GpuContext, Recorder};
 use crate::shaders::ShaderCode;
 
@@ -82,7 +81,7 @@ impl Bloom {
         frame: [u32; 2],
         used: bool,
     ) -> Self {
-        (used && GraphicsSettings::bloom() && context.computes())
+        (used && context.computes())
             .then(|| {
                 context.attempt("bloom", || {
                     Self::build(context, world, anti_aliasing, frame)

@@ -6,6 +6,10 @@ override SKY_STEPS: f32;
 // shadows, as ShadowDetail in sun_view.rs says.
 override SHADOW_LOOKS: i32 = 0;
 override SHORT_SHADOWS: bool = true;
+// Which of the spheres have maps for short shadows.
+override SHORT_MAP_1: u32 = 5u;
+override SHORT_MAP_2: u32 = 7u;
+override SHORT_MAP_3: u32 = 8u;
 
 // The sky around the scene, each step half as large as the one before.
 @group(2) @binding(6) var sky_map: texture_cube<f32>;
@@ -40,8 +44,6 @@ const EDGE_LOOKS: i32 = 32;
 // From this share of its radius on, a map passes into the next one, and from this share of the way on that shadows are
 // seen, they fade out.
 const SHADOW_FADE: f32 = 0.9;
-// Which of the spheres have maps for short shadows, as SHORT_MAPS in sun_shadows.rs.
-const SHORT_MAPS: vec3<u32> = vec3<u32>(5u, 7u, 8u);
 
 // One of so many places that lie evenly spread over a disc.
 fn spread_place(look: i32, looks: i32) -> vec2<f32> {
@@ -146,10 +148,11 @@ fn short_shadow(position: vec3<f32>, normal: vec3<f32>) -> f32 {
     if (!SHORT_SHADOWS || scene.shadows.short.y <= 0.0) {
         return 0.0;
     }
+    let maps = vec3<u32>(SHORT_MAP_1, SHORT_MAP_2, SHORT_MAP_3);
     var left = 1.0;
     var sum = 0.0;
     for (var layer = 0u; layer < 3u && left > 0.0; layer++) {
-        let index = SHORT_MAPS[layer];
+        let index = maps[layer];
         if (index >= scene.shadows.count) {
             break;
         }

@@ -51,6 +51,7 @@ use crate::interface::WindowManager;
 use crate::remote_server::RemoteGameServer;
 use crate::screens::Chat;
 use crate::screens::GeneralDialogs;
+use crate::screens::GraphicsPreset;
 use crate::screens::NeuroNet;
 use crate::screens::NeuroNetExit;
 use crate::screens::NeuroNetPause;
@@ -871,6 +872,8 @@ impl ClientMain {
 
         let mode = DisplayMode::new();
         NeuroNetPreferences::apply_defaults();
+        mode.anti_aliasing
+            .set(GraphicsPreset::recommended().anti_aliasing());
         PerformanceOptions::load("PerfOptions.ini", &mode);
         PerformanceOptions::apply_all();
         mode.parse(command_line);

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use bytemuck::Pod;
 use liberty_platform::{Log, LogSeverity, VertexFormat};
 
-use crate::ShadowQuality;
+use crate::ShadowSettings;
 use crate::copy_place::CopyValues;
 use crate::fixed_function::{
     BlendKey, DepthStencilKey, DrawConstants, FixedFunctionConstants, LightingConstants,
@@ -160,7 +160,7 @@ pub(crate) struct FixedFunctionDevice {
 }
 
 impl FixedFunctionDevice {
-    pub fn new(device: &GraphicsDevice, shadows: ShadowQuality) -> Self {
+    pub fn new(device: &GraphicsDevice, shadows: ShadowSettings) -> Self {
         let context = device.context().clone();
         let gpu = &context.device;
         let shader = |name| {
@@ -582,11 +582,11 @@ impl FixedFunctionDevice {
         })
     }
 
-    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
+    pub fn set_shadows(&mut self, settings: ShadowSettings) {
         if let Some(scene) = &mut self.scene
-            && scene.shadows.quality() != quality
+            && scene.shadows.settings() != settings
         {
-            scene.shadows = SunShadows::new(&self.context, quality);
+            scene.shadows = SunShadows::new(&self.context, settings);
             scene.lights.set_shadow_maps(&scene.shadows);
             self.pipelines.retain(|key, _| !key.pixel_lighting);
         }

@@ -14,11 +14,6 @@ impl GraphicsSettings {
         Self::number("Trace", 0)
     }
 
-    /** Whether bright light glows. */
-    pub fn bloom() -> bool {
-        Self::number("Bloom", 1) != 0
-    }
-
     fn number(key: &str, default_value: u32) -> u32 {
         match Settings::get_value(SECTION, key) {
             None => default_value,

@@ -89,13 +89,14 @@ impl WorldImage {
             })
     }
 
-    /** Makes the image for a frame of this size. */
+    /** Makes the image for a frame of this size, whose bright light glows or not. */
     pub fn new(
         context: &GpuContext,
         width: u32,
         height: u32,
         anti_aliasing: AntiAliasing,
         lighting: Lighting,
+        glows: bool,
     ) -> Option<WorldImage> {
         let format = Self::format_for(context, anti_aliasing, lighting)?;
         let scale = anti_aliasing.scale();
@@ -153,7 +154,8 @@ impl WorldImage {
             None => (&color, anti_aliasing),
         };
         let tone_curve = format == Self::HIGH_RANGE_FORMAT;
-        let bloom = Bloom::new(context, seen, seen_samples, [width, height], tone_curve);
+        let glows = glows && tone_curve;
+        let bloom = Bloom::new(context, seen, seen_samples, [width, height], glows);
         let read_depth = (reads_depth && tone_curve).then_some(&depth);
         let sun_rays = SunRays::new(context, seen, read_depth, seen_samples, [width, height]);
         let ambient_occlusion = read_depth.and_then(|depth| {

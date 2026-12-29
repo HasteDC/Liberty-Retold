@@ -1329,7 +1329,7 @@ S 2461 WINDOWED
 S 2462 BORDERLESS
 S 2463 FULLSCREEN
 S 2464 ANTI-ALIASING
-S 2465 Smooths the edges in the 3D scene, by multisampling (MSAA) or by drawing it larger and scaling it down (SSAA).
+S 2465 Smooths jagged edges. SSAA has a very high performance cost.
 S 2466 OFF
 S 2467 2X MSAA
 S 2468 4X MSAA
@@ -1338,29 +1338,61 @@ S 2470 2X2 SSAA
 S 2471 3X3 SSAA
 S 2472 INTERFACE WIDTH
 S 2473 How far the interface spreads toward the window's sides: 0% keeps it in a centred 4:3 area, 100% uses the full width.
-S 2474 PERFORMANCE METRICS
-S 2475 Shows the frame rate, and the network latency and traffic in a multiplayer game, in the top-left corner.
+S 2474 PERFORMANCE DISPLAY
+S 2475 Shows the frame rate on screen.
 S 2476 OFF
 S 2477 SIMPLE
 S 2478 DETAILED
 S 2479 CONFINE TARGET MARKERS
 S 2480 Keep target brackets and off-screen arrows inside the interface width instead of the whole window.
-S 2481 SHADOWS
-S 2482 How finely things throw their shadows in the light of the sun. Needs modern lighting.
+S 2481 SHADOW QUALITY
+S 2482 Sets the resolution and softness of shadows. High performance impact.
 S 2483 LOW
 S 2484 MEDIUM
 S 2485 HIGH
-S 2490 LIGHTING
-S 2491 Chooses how light is drawn: modern lights every pixel by all lights that reach it, original looks as the game did in 2003.
+S 2486 QUALITY
+S 2487 Sets all graphics options at once.
+S 2488 CUSTOM
+S 2490 GRAPHICS STYLE
+S 2491 Switches between modern graphics and the original 2003 look.
 S 2492 MODERN
-S 2493 ORIGINAL
-S 2494 SUN RAYS
-S 2495 Lets the light of the sun spill over what stands before it. Needs modern lighting.
+S 2493 CLASSIC
+S 2494 GOD RAYS
+S 2495 Enables light shafts around the sun.
 S 2496 AMBIENT OCCLUSION
-S 2497 Darkens corners and recesses that little light gets into. Needs modern lighting.
+S 2497 Adds soft shadows in corners and where surfaces meet.
+S 2498 SHADOW DISTANCE
+S 2499 Sets how far away shadows are drawn.
 S 2500 >>> Objective strings
 S 2501 (Optional)
 S 2502  
+S 2503 GRAPHICS
+S 2504 GRAPHICS OPTIONS
+S 2505 ASTEROID SHADOWS
+S 2506 Enables shadows cast by asteroids.
+S 2507 VOLUMETRIC LIGHTING
+S 2508 Enables light scattering in nebulae.
+S 2509 BLOOM
+S 2510 Adds a glow around bright lights.
+S 2511 NEBULA CLOUDS
+S 2512 Adjusts the number of clouds inside nebulae.
+S 2513 REDUCED
+S 2514 FULL
+S 2515 V-SYNC
+S 2516 Prevents screen tearing by syncing the frame rate to your monitor.
+S 2517 FRAME RATE LIMIT
+S 2518 Sets the maximum frame rate.
+S 2519 1 KM
+S 2520 2 KM
+S 2521 4 KM
+S 2522 30 FPS
+S 2523 60 FPS
+S 2524 120 FPS
+S 2525 144 FPS
+S 2527 PICTURE
+S 2528 LIGHT AND SHADOW
+S 2529 SPACE
+S 2530 SYSTEM
 S 2700 This column displays the IP address for each server.
 S 2701 This column displays 'YES' for servers on which you have played before.
 S 2702 This column displays the name of each server.

@@ -47,6 +47,7 @@ thread_local! {
     static DISPLAY_MANAGER_RELAYOUT: Cell<bool> = const { Cell::new(false) };
     static DISPLAY_MANAGER_INTERFACE_WIDTH: Cell<InterfaceWidth> = const { Cell::new(InterfaceWidth::FULL) };
     static DISPLAY_MANAGER_MARKERS_CONFINED: Cell<bool> = const { Cell::new(false) };
+    static DISPLAY_MANAGER_SYNCED: Cell<bool> = const { Cell::new(true) };
     static DISPLAY_MANAGER_WINDOW_PANE: Cell<ViewPane> = const { Cell::new(ViewPane::new(0, 0, 639, 479)) };
     static DISPLAY_MANAGER_GAMMA: Cell<f32> = const { Cell::new(DisplayManager::DEFAULT_GAMMA) };
     static DISPLAY_MANAGER_DITHER: Cell<bool> = const { Cell::new(true) };
@@ -328,6 +329,13 @@ impl DisplayManager {
         let height = user32::get_system_metrics(user32::METRIC_SCREEN_HEIGHT);
         (width.max(0) as u32, height.max(0) as u32)
     }
+    /** Sets whether every frame waits for the monitor, so that no picture is torn. */
+    pub fn set_synced(synced: bool) {
+        DISPLAY_MANAGER_SYNCED.set(synced);
+        RenderHost::pipeline()
+            .borrow_mut()
+            .set_sync_interval(u32::from(synced));
+    }
     pub fn follow_window() {
         if !RenderHost::started() || !Self::is_device_ready() || Self::shutting_down() {
             return;
@@ -532,7 +540,11 @@ impl DisplayManager {
                 ColorDepth(mode.color_bpp.get() as u32)
             },
             stencil_bits: mode.stencil_bpp.get() as u32,
-            presentation_interval: mode.present_interval.get() as u32,
+            presentation_interval: if DISPLAY_MANAGER_SYNCED.get() {
+                mode.present_interval.get() as u32
+            } else {
+                0
+            },
             buffer_count: mode.buffer_count.get() as u32,
             flip: mode.flip.get(),
             anti_aliasing: mode.anti_aliasing.get(),
@@ -561,9 +573,7 @@ impl DisplayManager {
         result.color_bpp.set(made.color_depth.0 as i32);
         result.depth_bpp.set(made.depth_bits as i32);
         result.stencil_bpp.set(made.stencil_bits as i32);
-        result
-            .present_interval
-            .set(made.presentation_interval as i32);
+        result.present_interval.set(mode.present_interval.get());
         result.buffer_count.set(made.buffer_count as i32);
         result.flip.set(made.flip);
         result.window_mode.set(mode.window_mode.get());
