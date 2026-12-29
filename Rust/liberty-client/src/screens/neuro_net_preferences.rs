@@ -1799,7 +1799,8 @@ impl NeuroNetPreferences {
         } else {
             0.0
         };
-        if !applying {
+        let first = Self::get_page_option(&self.rc(), 0).ids.get();
+        if !applying && (ids == StringId::Invalid || ids == first) {
             let controls = self.controls();
             controls.option_scrolls[0].set_size(0.24, 0.014);
             controls.option_texts[0].set_font_nickname(Some("SubHeader"));
@@ -3323,7 +3324,7 @@ impl NeuroNetPreferencesControlSet {
             let choice_y = index as f32 * 0.035;
             let cycle = window.create_cycle(
                 Some(&format!("opt_cycle {index}")),
-                Vec3::new(0.415, 0.219 - choice_y, -1.0),
+                Vec3::new(0.415, 0.21 - choice_y, -1.0),
                 0.012,
                 0.025,
                 ScrollRange {
@@ -3337,7 +3338,7 @@ impl NeuroNetPreferencesControlSet {
             let choice_box = |name: &str, x: f32, width: f32| {
                 window.create_wire_static(
                     Some(&format!("{name} {index}")),
-                    Vec3::new(x, 0.412 - choice_y * 2.0, -1.0),
+                    Vec3::new(x, 0.394 - choice_y * 2.0, -1.0),
                     Vec3::new(width, 0.025, 0.0),
                     false,
                     StringId::None,
@@ -3351,7 +3352,7 @@ impl NeuroNetPreferencesControlSet {
             let text = make_text(
                 &format!("opt_cycleText {index}"),
                 "ItemName",
-                Vec3::new(0.301, 0.202 - choice_y, 0.0),
+                Vec3::new(0.301, 0.193 - choice_y, 0.0),
                 0.219,
                 0.03,
                 StringId::None,
