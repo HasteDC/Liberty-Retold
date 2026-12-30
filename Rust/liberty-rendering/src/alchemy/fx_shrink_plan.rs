@@ -28,8 +28,8 @@ impl FxShrinkPlan {
         let mut last = Vec::new();
         'groups: for (group, (step, only_adds)) in groups.enumerate() {
             let mut chosen = step as usize;
-            for other in 1..=Self::STEPS {
-                let is_ordered = waiting[other].is_some_and(|covers| covers || !only_adds);
+            for (other, waits) in waiting.iter_mut().enumerate().skip(1) {
+                let is_ordered = waits.is_some_and(|covers| covers || !only_adds);
                 if other == chosen || !is_ordered {
                     continue;
                 }
@@ -42,7 +42,7 @@ impl FxShrinkPlan {
                     continue 'groups;
                 } else {
                     plan.works.push(FxShrinkWork::Lay { step: other as u32 });
-                    waiting[other] = None;
+                    *waits = None;
                 }
             }
             if chosen > 0 {
