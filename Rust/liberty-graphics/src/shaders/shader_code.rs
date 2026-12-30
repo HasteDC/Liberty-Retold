@@ -41,6 +41,7 @@ impl ShaderCode {
             "Surroundings" => include_str!("surroundings.wgsl"),
             "Shadow" => include_str!("shadow.wgsl"),
             "Screen" => include_str!("screen.wgsl"),
+            "SmallEffects" => include_str!("small_effects.wgsl"),
             "World" => concat!(include_str!("screen.wgsl"), include_str!("world.wgsl")),
             _ => panic!("Liberty.Graphics has no shader {file}."),
         }
@@ -66,6 +67,7 @@ mod tests {
             "SceneWithoutMaps",
             "Screen",
             "Shadow",
+            "SmallEffects",
             "SoftFixedFunction",
             "SunRays",
             "Surroundings",

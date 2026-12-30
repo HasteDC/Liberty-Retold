@@ -7,7 +7,6 @@ use indexmap::IndexSet;
 use liberty_files::profile::ProfileSection;
 use liberty_platform::{FrameClock, Log, LogSeverity, PrimitiveType, VertexFormat};
 
-use crate::ShadowSettings;
 use crate::bitmaps::Bitmaps;
 use crate::draw_tracer::{DrawTraceRef, DrawTracer};
 use crate::fixed_function::FixedFunctionConstants;
@@ -26,6 +25,7 @@ use crate::{
     PipelineIndexBuffer, PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat,
     PixelRectangle, RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
 };
+use crate::{EffectsQuality, ShadowSettings, SmallEffectsView};
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
 pub type RenderPipelineRef = Rc<RefCell<RenderPipeline>>;
@@ -1025,6 +1025,31 @@ impl RenderPipeline {
     /** Sets whether bright light glows. Not to be called while the world is drawn. */
     pub fn set_bloom(&mut self, shown: bool) {
         self.device.set_bloom(shown);
+    }
+
+    /** Not to be called while the world is drawn. */
+    pub fn set_effects_quality(&mut self, quality: EffectsQuality) {
+        self.device.set_effects_quality(quality);
+    }
+
+    /** What to choose sprites by that can be drawn into a smaller image. None if there is no such image now. */
+    pub fn small_effects_view(&self) -> Option<SmallEffectsView> {
+        self.device.small_effects_view()
+    }
+
+    /** How many times a world was begun, to tell one from the next. */
+    pub fn worlds_begun(&self) -> u64 {
+        self.device.worlds_begun()
+    }
+
+    /** Has the next sprites go into an image that is half as large by every step, or into the world itself with step 0. */
+    pub fn draw_effects_into(&mut self, step: u32) {
+        self.device.draw_effects_into(step);
+    }
+
+    /** Lays what was drawn into the image of this step over the world. */
+    pub fn lay_effects(&mut self, step: u32) {
+        self.device.lay_effects(step);
     }
 
     /** Whether the graphics card is a part of the processor, and has to share its memory. */

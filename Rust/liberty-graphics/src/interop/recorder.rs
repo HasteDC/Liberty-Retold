@@ -317,7 +317,7 @@ impl Recorder {
         color_format: wgpu::TextureFormat,
         depth: Option<wgpu::TextureView>,
         samples: u32,
-        scale: u32,
+        scale: f32,
         target_size: [u32; 2],
     ) {
         self.end_pass();
@@ -325,7 +325,7 @@ impl Recorder {
         self.color_format = color_format;
         self.depth = depth;
         self.samples = samples;
-        self.scale = scale as f32;
+        self.scale = scale;
         self.target_size = target_size;
     }
 
@@ -658,6 +658,36 @@ impl Recorder {
             let bottom = edge(part.top_left_y + part.height, size[1]);
             pass.set_scissor_rect(left, top, right - left, bottom - top);
         }
+        draw(&mut pass);
+        drop(pass);
+        self.recorded = true;
+    }
+
+    /** Draws into a depth of its own, which is cleared before. */
+    pub fn draw_depth(
+        &mut self,
+        target: &wgpu::TextureView,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        self.end_pass();
+        let mut pass = self
+            .encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: target,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                }),
+                ..Default::default()
+            });
         draw(&mut pass);
         drop(pass);
         self.recorded = true;

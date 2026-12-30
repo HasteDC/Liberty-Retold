@@ -10,6 +10,7 @@ mod device_abilities;
 mod display_mode;
 mod draw_trace;
 mod draw_tracer;
+mod effects_quality;
 mod fill_mode;
 mod fixed_function_state;
 mod graphics_device;
@@ -69,6 +70,7 @@ pub use device_abilities::DeviceAbilities;
 pub use display_mode::DisplayMode;
 pub use draw_trace::DrawTrace;
 pub use draw_tracer::DrawTraceRef;
+pub use effects_quality::{EffectsQuality, SmallEffectsView};
 pub use fill_mode::FillMode;
 pub(crate) use graphics_device::GraphicsDevice;
 pub use light::Light;
@@ -86,7 +88,7 @@ pub use pixel_format::PixelFormat;
 pub use pixel_rectangle::PixelRectangle;
 pub use render_pipeline::{RenderPipeline, RenderPipelineRef};
 pub use render_states::{RenderStates, Softness};
-pub use resources::TextureGlow;
+pub use resources::{TextureDetail, TextureGlow};
 pub use scene::{
     LightSelection, LightSource, ListedLight, ShadowPart, ShadowReach, ShortShadows, SunlitFog,
 };

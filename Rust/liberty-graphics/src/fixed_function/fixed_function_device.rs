@@ -41,6 +41,7 @@ pub(crate) struct PipelineKey {
     pub samples: u32,
     pub pixel_lighting: bool,
     pub softness: SoftnessKind,
+    pub small_effects: bool,
 }
 
 /** How a draw fades out where it goes through something, by the shaders it takes. */
@@ -62,6 +63,8 @@ pub(crate) struct OutputStates {
     /** Whether the light is worked out for every pixel instead of every vertex. */
     pub pixel_lighting: bool,
     pub softness: SoftnessKind,
+    /** Whether it goes into a smaller image, which is laid over the world later. */
+    pub small_effects: bool,
 }
 
 #[derive(Clone)]
@@ -582,6 +585,21 @@ impl FixedFunctionDevice {
         })
     }
 
+    /** The alpha of a smaller image for effects is how much is seen through them: all of it, if they only add light. */
+    fn keeping_sight(blend: wgpu::BlendState) -> wgpu::BlendState {
+        wgpu::BlendState {
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: match blend.color.dst_factor {
+                    wgpu::BlendFactor::OneMinusSrcAlpha => wgpu::BlendFactor::OneMinusSrcAlpha,
+                    _ => wgpu::BlendFactor::One,
+                },
+                operation: wgpu::BlendOperation::Add,
+            },
+            ..blend
+        }
+    }
+
     pub fn set_shadows(&mut self, settings: ShadowSettings) {
         if let Some(scene) = &mut self.scene
             && scene.shadows.settings() != settings
@@ -886,7 +904,9 @@ impl FixedFunctionDevice {
             constants.push(("IS_SOLID", f64::from(u8::from(!key.blend.enable))));
             constants
         });
-        let blend_state = if key.color_format == WorldImage::HIGH_RANGE_FORMAT {
+        let blend_state = if key.small_effects {
+            blend.blend.map(Self::keeping_sight)
+        } else if key.color_format == WorldImage::HIGH_RANGE_FORMAT {
             Self::keeping_share(blend.blend, scene.is_some())
         } else {
             blend.blend
@@ -1139,6 +1159,7 @@ impl FixedFunctionDevice {
             samples,
             pixel_lighting: output.pixel_lighting,
             softness: output.softness,
+            small_effects: output.small_effects,
         };
         let pipeline_id = self.pipeline(key);
         let (constants_id, constant_offsets) = self.constants_binding();

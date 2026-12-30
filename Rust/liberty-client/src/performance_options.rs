@@ -38,7 +38,7 @@ use liberty_game::common::CensusWriter;
 use liberty_game::common::GamePaths;
 use liberty_game::common::RtcSlider;
 use liberty_game::common::StringId;
-use liberty_graphics::{AntiAliasing, Lighting, ShadowQuality};
+use liberty_graphics::{AntiAliasing, EffectsQuality, Lighting, ShadowQuality};
 use liberty_platform::WindowMode;
 use liberty_platform::latin1_bytes;
 use liberty_rendering::interop::RenderHost;
@@ -68,6 +68,7 @@ impl PerformanceOptions {
     pub const ASTEROID_SHADOWS: &str = "asteroid_shadows";
     pub const VOLUMETRIC_LIGHTING: &str = "volumetric_lighting";
     pub const BLOOM: &str = "bloom";
+    pub const EFFECTS_QUALITY: &str = "effects_quality";
     pub const NEBULA_CLOUDS: &str = "nebula_clouds";
     pub const V_SYNC: &str = "v_sync";
     pub const FRAME_RATE_LIMIT: &str = "frame_rate_limit";
@@ -333,6 +334,14 @@ impl PerformanceOptions {
             ),
             Self::option(
                 PerformanceOptionsCallbackClassBase::new_rc(
+                    Some(Self::EFFECTS_QUALITY.to_string()),
+                    Some(Rc::new(Self::set_effects_quality)),
+                ),
+                NeuroNetPreferences::IDS_OPTION_EFFECTS,
+                EffectsQuality::default() as usize as f32,
+            ),
+            Self::option(
+                PerformanceOptionsCallbackClassBase::new_rc(
                     Some(Self::V_SYNC.to_string()),
                     Some(Rc::new(|value| DisplayManager::set_synced(value > 0.5))),
                 ),
@@ -462,6 +471,13 @@ impl PerformanceOptions {
     }
     pub fn set_dock_assist(value: f32) {
         DockAssist::set_enabled(value > 0.5);
+    }
+    /** The value is the place of a quality in EffectsQuality::ALL. */
+    pub fn set_effects_quality(value: f32) {
+        let quality = EffectsQuality::ALL.get(value.round() as usize);
+        RenderHost::pipeline()
+            .borrow_mut()
+            .set_effects_quality(quality.copied().unwrap_or_default());
     }
     pub fn get_enum_option(r#type: PerformanceOptionsEnumOptionType) -> f32 {
         Self::with_enum_values(|cell| cell.borrow()[r#type as usize])

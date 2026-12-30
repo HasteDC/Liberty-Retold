@@ -570,6 +570,7 @@ impl FixedFunctionState {
             self.prepare_listed_lights(device);
             self.choose_surface();
         }
+        self.output.small_effects = device.draws_small_effects();
         self.output.softness = SoftnessKind::Hard;
         if let Some(kind) = self.softness_kind()
             && let Some(depth) = device.world_depth()

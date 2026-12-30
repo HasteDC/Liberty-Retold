@@ -41,7 +41,7 @@ struct ListedOption {
 }
 
 impl ListedOption {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self {
             ids: NeuroNetPreferences::IDS_OPTION_SHADOWS,
             values: &[0.0, 1.0, 2.0, 3.0],
@@ -56,6 +56,16 @@ impl ListedOption {
             ids: NeuroNetPreferences::IDS_OPTION_SHADOW_DISTANCE,
             values: &[1.0, 2.0, 4.0],
             names: &[StringId(2519), StringId(2520), StringId(2521)],
+        },
+        Self {
+            ids: NeuroNetPreferences::IDS_OPTION_EFFECTS,
+            values: &[0.0, 1.0, 2.0, 3.0],
+            names: &[
+                NeuroNetPreferences::IDS_LOW,
+                NeuroNetPreferences::IDS_MEDIUM,
+                NeuroNetPreferences::IDS_HIGH,
+                NeuroNetPreferences::IDS_ULTRA,
+            ],
         },
         Self {
             ids: NeuroNetPreferences::IDS_OPTION_NEBULA,
@@ -180,6 +190,11 @@ impl NeuroNetPreferences {
                 100,
             )),
             title(Self::IDS_SPACE),
+            modern(list(
+                Self::IDS_OPTION_EFFECTS,
+                Self::IDS_OPTION_EFFECTS_TIP,
+                BY_PRESET,
+            )),
             list(
                 Self::IDS_OPTION_NEBULA,
                 Self::IDS_OPTION_NEBULA_TIP,
@@ -245,7 +260,13 @@ impl NeuroNetPreferences {
                 Some(OptionChoices::new(names.collect(), chosen))
             }
             Self::IDS_OPTION_QUALITY => {
-                let names = [Self::IDS_LOW, Self::IDS_MEDIUM, Self::IDS_HIGH].map(name);
+                let names = [
+                    Self::IDS_LOW,
+                    Self::IDS_MEDIUM,
+                    Self::IDS_HIGH,
+                    Self::IDS_ULTRA,
+                ]
+                .map(name);
                 let chosen = GraphicsPreset::ALL
                     .into_iter()
                     .position(Self::is_preset_chosen);

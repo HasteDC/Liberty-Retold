@@ -170,10 +170,14 @@ impl FxBasicAppearance {
             },
         );
         if let Some(sprites) = sprites {
+            let cost = self
+                .pooled
+                .cost(node, card, properties, texture, Self::extent(node));
             renderer.card_draws.borrow_mut().add(
                 properties.blend.get(),
                 texture.frame().texture(),
                 sprites,
+                cost,
             );
         }
     }
@@ -184,18 +188,29 @@ impl FxBasicAppearance {
         if !self.pooled.has_particles() || !FxCardDraws::only_adds(properties.blend.get()) {
             return;
         }
+        self.pooled.add_glow(
+            node,
+            properties,
+            self.texture(node),
+            Self::extent(node),
+            sum,
+        );
+    }
+
+    /** How wide and high a sprite is by the age of its particle. */
+    fn extent(node: &FxNode) -> impl Fn(f32) -> Vec2 {
+        let properties = Self::basic_properties(node);
         let parameter = node.parameter.get();
         let level = properties.lod_curve.sample(parameter, node.intensity.get());
-        let area = |age| {
+        move |age| {
             let size = properties.size.sample(parameter, age) * level;
             if properties.quad_texture.get() {
-                size * size * 4.0 * properties.aspect.sample(parameter, age)
+                Vec2::new(properties.aspect.sample(parameter, age), 1.0) * size * 2.0
             } else {
-                size * size * 5.196
+                // As large as the triangle.
+                Vec2::splat(size * 2.28)
             }
-        };
-        self.pooled
-            .add_glow(node, properties, self.texture(node), area, sum);
+        }
     }
 
     pub fn begin_batch(&self, node: &FxNode, vertex_count: i32, index_count: i32) -> bool {

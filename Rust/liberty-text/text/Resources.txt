@@ -1353,6 +1353,7 @@ S 2485 HIGH
 S 2486 QUALITY
 S 2487 Sets all graphics options at once.
 S 2488 CUSTOM
+S 2489 ULTRA
 S 2490 GRAPHICS STYLE
 S 2491 Switches between modern graphics and the original 2003 look.
 S 2492 MODERN
@@ -1393,6 +1394,8 @@ S 2527 PICTURE
 S 2528 LIGHT AND SHADOW
 S 2529 SPACE
 S 2530 SYSTEM
+S 2531 EFFECTS QUALITY
+S 2532 Sets the resolution of explosions, engine trails and other effects. Lower settings improve performance when effects fill the screen.
 S 2700 This column displays the IP address for each server.
 S 2701 This column displays 'YES' for servers on which you have played before.
 S 2702 This column displays the name of each server.

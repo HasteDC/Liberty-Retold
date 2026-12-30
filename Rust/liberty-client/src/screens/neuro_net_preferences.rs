@@ -211,6 +211,9 @@ impl NeuroNetPreferences {
     pub const IDS_MEDIUM: StringId = StringId(2484);
     pub const IDS_HIGH: StringId = StringId(2485);
     pub const IDS_CUSTOM: StringId = StringId(2488);
+    pub const IDS_ULTRA: StringId = StringId(2489);
+    pub const IDS_OPTION_EFFECTS: StringId = StringId(2531);
+    pub const IDS_OPTION_EFFECTS_TIP: StringId = StringId(2532);
     pub const IDS_OPTION_QUALITY: StringId = StringId(2486);
     pub const IDS_OPTION_QUALITY_TIP: StringId = StringId(2487);
     pub const IDS_OPTION_SHADOW_DISTANCE: StringId = StringId(2498);

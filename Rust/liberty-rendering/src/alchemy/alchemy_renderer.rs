@@ -12,8 +12,8 @@ use liberty_platform::Log;
 use super::{
     AlchemyOptions, BasicParticle, BeamParticle, DustParticle, EffectParticle, FLBeamAppearance,
     FxBatchQueue, FxBlendPair, FxCardDraws, FxCardPool, FxDrawBatch, FxEffectLibrary, FxNode,
-    FxNodeKind, FxNodeLibrary, FxNodeRef, FxPool, FxRuntime, MeshParticle, OrientedParticle,
-    PerpParticle, RectParticle,
+    FxNodeKind, FxNodeLibrary, FxNodeRef, FxPool, FxRuntime, FxSpriteView, MeshParticle,
+    OrientedParticle, PerpParticle, RectParticle,
 };
 use glam::Affine3;
 
@@ -77,6 +77,8 @@ pub struct AlchemyRenderer {
     card_pools: Option<CardPools>,
     card_used: Cell<bool>,
     pub(crate) card_draws: RefCell<FxCardDraws>,
+    /** How large sprites are now in the frame, if some can go into a smaller image. */
+    sprite_view: Cell<Option<FxSpriteView>>,
     /** Room for a list of slots, kept to be used again. */
     pub(crate) slots: RefCell<Vec<u32>>,
 }
@@ -173,6 +175,7 @@ impl AlchemyRenderer {
                 card_pools: CardPools::new(options, pipeline),
                 card_used: Cell::new(true),
                 card_draws: RefCell::new(FxCardDraws::default()),
+                sprite_view: Cell::new(None),
                 slots: RefCell::new(Vec::new()),
             }
         })
@@ -206,6 +209,10 @@ impl AlchemyRenderer {
             .borrow()
             .clone()
             .unwrap_or_else(|| panic!("Nothing is being drawn."))
+    }
+
+    pub(crate) fn sprite_view(&self) -> Option<FxSpriteView> {
+        self.sprite_view.get()
     }
 
     pub fn batching(&self) -> bool {
@@ -307,6 +314,9 @@ impl AlchemyRenderer {
             return;
         }
         *self.camera.borrow_mut() = Some(camera.clone());
+        let view = self.pipeline.borrow().small_effects_view();
+        self.sprite_view
+            .set(view.and_then(|view| FxSpriteView::new(&**camera, &view)));
         let root = root.unwrap_or(&self.root).clone();
         let mut node = Some(root.clone());
         while let Some(current) = node {
@@ -423,6 +433,12 @@ impl AlchemyRenderer {
         }
         self.saved.set(*self.pipeline.borrow_mut().states());
         self.set_default_render_state();
+        let pipeline = self.pipeline.borrow();
+        if let Some(view) = pipeline.small_effects_view() {
+            let pixels = view.frame[0] * view.frame[1];
+            let mut draws = self.card_draws.borrow_mut();
+            draws.begin(pipeline.worlds_begun(), pixels);
+        }
         true
     }
 
