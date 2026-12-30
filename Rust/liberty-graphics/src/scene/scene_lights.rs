@@ -73,9 +73,11 @@ pub(crate) struct SceneLights {
 impl SceneLights {
     /** A light that shines farther than this can be a sun. */
     const SUN_RANGE: f32 = 10000.0;
-    /** If it is no closer than this. The lightning of a nebula is a light where the player is, from which no shadow falls
-    anyway. */
+    /** If it is no closer than this, or its shadows would grow too large. */
     const SUN_DISTANCE: f32 = 1000.0;
+    /** One that shines the same way everywhere may be closer. But the lightning of a nebula is a light where the player is,
+    and throws no shadows. */
+    const PARALLEL_DISTANCE: f32 = 100.0;
 
     /** Whether the pixel shader of this device can read the buffers. */
     pub fn supported(context: &GpuContext) -> bool {
@@ -243,12 +245,17 @@ impl SceneLights {
             .iter()
             .enumerate()
             .filter(|(_, listed)| {
+                let least = if listed.is_parallel() {
+                    Self::PARALLEL_DISTANCE
+                } else {
+                    Self::SUN_DISTANCE
+                };
                 !listed.from_effect
                     && listed.light.range > Self::SUN_RANGE
-                    && listed.light.position.length() > Self::SUN_DISTANCE
+                    && listed.light.position.length() > least
             })
             .map(|(index, listed)| {
-                let place = listed.light.position;
+                let place = listed.origin(&camera);
                 let was_it = self
                     .last_sun
                     .is_some_and(|last| last.distance(in_world(place)) < SAME_PLACE);
@@ -279,6 +286,10 @@ impl SceneLights {
 
     /** How bright a light is for the player. */
     fn brightness(listed: &ListedLight) -> f32 {
+        let diffuse = listed.light.diffuse.xyz().element_sum();
+        if listed.is_parallel() {
+            return diffuse;
+        }
         let share = listed.light.position.length() / listed.light.range;
         if share >= 1.0 {
             return 0.0;
@@ -286,7 +297,7 @@ impl SceneLights {
         let reaching = listed.curve.as_ref().map_or(1.0, |curve| {
             curve[(share * ListedLight::CURVE_STEPS as f32) as usize]
         });
-        listed.light.diffuse.xyz().element_sum() * reaching
+        diffuse * reaching
     }
 
     /** Has shaders read other maps from now on. */

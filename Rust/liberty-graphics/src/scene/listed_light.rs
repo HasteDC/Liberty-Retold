@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
-use glam::Vec4;
+use glam::{Affine3, Vec3, Vec4};
+use liberty_platform::LightType;
 
 use crate::Light;
 use crate::scene::LightSource;
@@ -30,6 +31,24 @@ impl ListedLight {
     pub const CURVE_STEPS: usize = 120;
 
     pub const EVERY_GROUP: u8 = u8::MAX;
+
+    /** Whether it shines along its direction and as brightly everywhere, wherever its position is. */
+    pub fn is_parallel(&self) -> bool {
+        self.light.r#type == LightType::Directional && self.curve.is_none()
+    }
+
+    /** The place that its light comes from, seen from the camera like its position. */
+    pub fn origin(&self, camera: &Affine3) -> Vec3 {
+        // As far away as other suns are, and it only moves on with the camera in steps, so that no shadow crawls.
+        const DISTANCE: f32 = 100_000.0;
+        const STEP: f32 = 500.0;
+        if !self.is_parallel() {
+            return self.light.position;
+        }
+        let held = (camera.translation / STEP).round() * STEP;
+        let held = camera.matrix3.transpose() * (held - camera.translation);
+        Vec3::new(held.x, held.y, -held.z) - self.light.direction * DISTANCE
+    }
 
     /** The distance at which half of its energy is left. */
     pub fn half_distance(&self) -> f32 {
@@ -61,6 +80,41 @@ impl ListedLight {
 mod tests {
     use super::ListedLight;
     use crate::Light;
+    use glam::{Affine3, Mat3, Vec3};
+    use liberty_platform::LightType;
+
+    #[test]
+    fn a_light_without_a_curve_comes_from_where_it_shines_from() {
+        let position = Vec3::new(0.0, 0.0, 7000.0);
+        let lit = |r#type, curve| ListedLight {
+            light: Light {
+                r#type,
+                position,
+                direction: Vec3::X,
+                ..Light::default()
+            },
+            curve,
+            ..ListedLight::default()
+        };
+        let at =
+            |x| Affine3::from_mat3_translation(Mat3::from_rotation_y(0.5), Vec3::new(x, 0.0, 0.0));
+        let parallel = lit(LightType::Directional, None);
+        let way = -parallel.origin(&at(40.0)).normalize();
+        assert!(way.dot(Vec3::X) > 0.9999, "{way}");
+        // In the world it stays where it is until the camera has moved on.
+        let in_world = |camera: Affine3, place: Vec3| {
+            camera.transform_point3(Vec3::new(place.x, place.y, -place.z))
+        };
+        let [first, second, far] =
+            [40.0, 90.0, 900.0].map(|x| in_world(at(x), parallel.origin(&at(x))));
+        assert!(first.distance(second) < 0.1);
+        assert!(first.distance(far) > 400.0);
+
+        let sun = lit(LightType::Directional, Some([1.0].into()));
+        let lamp = lit(LightType::Point, None);
+        assert_eq!(sun.origin(&at(40.0)), position);
+        assert_eq!(lamp.origin(&at(40.0)), position);
+    }
 
     #[test]
     fn half_of_the_energy_is_left_at_the_half_distance() {
