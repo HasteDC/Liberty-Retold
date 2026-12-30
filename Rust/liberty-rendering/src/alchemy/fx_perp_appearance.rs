@@ -162,10 +162,14 @@ impl FxPerpAppearance {
             },
         );
         if let Some(sprites) = sprites {
+            let cost = self
+                .pooled
+                .cost(node, card, properties, texture, Self::extent(node));
             renderer.card_draws.borrow_mut().add(
                 properties.blend.get(),
                 texture.frame().texture(),
                 sprites,
+                cost,
             );
         }
     }
@@ -176,15 +180,24 @@ impl FxPerpAppearance {
         if !self.pooled.has_particles() || !FxCardDraws::only_adds(properties.blend.get()) {
             return;
         }
+        self.pooled.add_glow(
+            node,
+            properties,
+            self.texture(node),
+            Self::extent(node),
+            sum,
+        );
+    }
+
+    /** How wide and high a sprite is by the age of its particle. It is seen from the front as often as from an edge. */
+    fn extent(node: &FxNode) -> impl Fn(f32) -> Vec2 {
+        let properties = Self::perp_properties(node);
         let parameter = node.parameter.get();
         let level = properties.lod_curve.sample(parameter, node.intensity.get());
-        // It is seen from the front as often as from an edge.
-        let area = |age| {
+        move |age| {
             let size = properties.size.sample(parameter, age) * level;
-            size * size * 0.5
-        };
-        self.pooled
-            .add_glow(node, properties, self.texture(node), area, sum);
+            Vec2::new(size, size * 0.5)
+        }
     }
 
     pub fn begin_batch(&self, node: &FxNode, vertex_count: i32, index_count: i32) -> bool {

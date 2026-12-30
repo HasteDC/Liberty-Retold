@@ -1,13 +1,13 @@
 use std::cell::{Cell, OnceCell};
 use std::marker::PhantomData;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use liberty_graphics::ParticleStart;
 
 use super::{
-    AlchemyRenderer, FxAppearance, FxCardParticles, FxGlowSum, FxMath, FxNode, FxParticle,
-    FxParticleChain, FxParticleKind, FxParticleMotion, FxSphere, FxTextureInfo,
-    FxTexturedProperties,
+    AlchemyRenderer, FxAppearance, FxCardDraws, FxCardParticles, FxCovered, FxGlowSum, FxMath,
+    FxNode, FxParticle, FxParticleChain, FxParticleKind, FxParticleMotion, FxSphere, FxSpriteCost,
+    FxTextureInfo, FxTexturedProperties,
 };
 
 /** A radius that is in view from everywhere. */
@@ -185,13 +185,13 @@ impl<TParticle: FxParticleKind> FxPooledAppearance<TParticle> {
         }
     }
 
-    /** Adds the light of the sprites of the particles, whose area depends on their age. */
+    /** Adds the light of the sprites of the particles, whose extent depends on their age. */
     pub fn add_glow(
         &self,
         node: &FxNode,
         properties: &FxTexturedProperties,
         texture: &FxTextureInfo,
-        area: impl Fn(f32) -> f32,
+        extent: impl Fn(f32) -> Vec2,
         sum: &mut FxGlowSum,
     ) {
         const SAMPLES: usize = 4;
@@ -204,8 +204,88 @@ impl<TParticle: FxParticleKind> FxPooledAppearance<TParticle> {
             let alpha = properties.alpha.sample(parameter, age).clamp(0.0, 1.0);
             let color = Vec3::from(properties.color.sample(parameter, age)) * alpha;
             let position = world.transform_point3(position);
-            sum.add(each, position, color, &texture, area(age));
+            sum.add(
+                each,
+                position,
+                color,
+                &texture,
+                extent(age).element_product(),
+            );
         });
+    }
+
+    /** What it costs to draw the sprites, whose extent depends on their age: along the width of the texture and along its
+    height. */
+    pub fn cost(
+        &self,
+        node: &FxNode,
+        card: &FxCardParticles,
+        properties: &FxTexturedProperties,
+        texture: &FxTextureInfo,
+        extent: impl Fn(f32) -> Vec2,
+    ) -> FxSpriteCost {
+        const SAMPLES: usize = 3;
+        const STEPS: usize = 2;
+        /** What would be narrower than so many pixels in the smaller image could fall between them, and flicker. */
+        const LEAST_ACROSS: f32 = 4.0;
+        let renderer = node.renderer();
+        let Some(view) = renderer.sprite_view() else {
+            return FxSpriteCost::default();
+        };
+        let frame = texture.frame();
+        let picture = frame.texture();
+        let share = Vec2::new(frame.u1 - frame.u0, frame.v1 - frame.v0).abs();
+        let size = share * Vec2::new(picture.width() as f32, picture.height() as f32);
+        let detail = picture.detail();
+        let parameter = node.parameter.get();
+        let world = node.world.get();
+        let count = card.count() as usize;
+        let each = count as f32 / count.min(SAMPLES) as f32;
+        let mut covered = FxCovered::default();
+        let mut pixels = 0.0;
+        let mut lost = [0.0f32; STEPS];
+        let mut narrowest = f32::INFINITY;
+        let mut strongest = 0.0f32;
+        card.sample(SAMPLES, |age, position| {
+            let position = world.transform_point3(position);
+            let Some((whole, seen)) = view.covered(position, extent(age)) else {
+                return;
+            };
+            if seen.pixels() <= 0.0 {
+                return;
+            }
+            pixels += each * seen.pixels();
+            covered = covered.with(&seen);
+            narrowest = narrowest.min(whole.min_element());
+            let alpha = properties.alpha.sample(parameter, age).clamp(0.0, 1.0);
+            let color = Vec3::from(properties.color.sample(parameter, age)).max_element();
+            let strength = alpha * color.clamp(0.0, 1.0);
+            strongest = strongest.max(strength);
+            // How many pixels of the texture are across one of the frame, the way that they are closer together. What is lost by
+            // that is lost at any quality.
+            let across = (size / whole).max_element();
+            let lost_already = detail.lost(across);
+            for (step, lost) in lost.iter_mut().enumerate() {
+                let across = across / view.scale * (2 << step) as f32;
+                let more = (detail.lost(across) - lost_already).max(0.0).sqrt();
+                *lost = lost.max(more * strength);
+            }
+        });
+        // Faint sprites on top of each other can lose as much together as a strong one does, but not more.
+        let layers = (pixels / covered.pixels()).max(1.0);
+        let together = layers.sqrt().min(1.0 / strongest);
+        for (step, lost) in lost.iter_mut().enumerate() {
+            *lost *= together;
+            if narrowest * view.scale < LEAST_ACROSS * (2 << step) as f32 {
+                *lost = f32::INFINITY;
+            }
+        }
+        let step = if FxCardDraws::can_shrink(properties.blend.get()) {
+            card.choose_step(&lost, view.most_lost)
+        } else {
+            0
+        };
+        FxSpriteCost { pixels, step }
     }
 
     pub fn advance_particles(&self, node: &FxNode, renderer: &AlchemyRenderer, seconds: f32) {

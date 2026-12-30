@@ -1,6 +1,6 @@
 use crate::graphics_device::{COLOR_FORMAT, DEPTH_FORMAT, GraphicsDevice};
-use crate::interop::GpuContext;
-use crate::scene::{Bloom, FogLight};
+use crate::interop::{GpuContext, next_resource_id};
+use crate::scene::{AmbientOcclusion, Bloom, FogLight, SunRays};
 use crate::shaders::ShaderCode;
 use crate::{AntiAliasing, Lighting};
 
@@ -9,6 +9,8 @@ the frame's own, but light brighter than white is kept until the image is brough
 pub(crate) struct WorldImage {
     pub color: wgpu::TextureView,
     pub depth: wgpu::TextureView,
+    /** The depth for shaders that read it, if they can. */
+    pub depth_group: Option<(u64, wgpu::BindGroup)>,
     /** Where the samples of each pixel are brought together, if shaders cannot read them one by one. */
     pub resolved: Option<wgpu::TextureView>,
     pub format: wgpu::TextureFormat,
@@ -16,6 +18,8 @@ pub(crate) struct WorldImage {
     pub anti_aliasing: AntiAliasing,
     /** What the tone curve turns around. */
     pub bloom: Bloom,
+    pub sun_rays: SunRays,
+    pub ambient_occlusion: Option<AmbientOcclusion>,
     /** The light of the sun in fog, if the device can show it. */
     pub fog_light: Option<FogLight>,
     /** Draws the image into the frame, with `group` bound. */
@@ -53,13 +57,46 @@ impl WorldImage {
         anti_aliasing.samples() > 1 && context.is_opengl()
     }
 
-    /** Makes the image for a frame of this size. */
+    /** Whether shaders of this device can read the depth of the world. In OpenGL they can only compare with it. */
+    pub fn reads_depth(context: &GpuContext) -> bool {
+        !context.is_opengl()
+    }
+
+    /** The depth in the form that shaders read. */
+    pub fn readable(depth: &wgpu::TextureView) -> wgpu::TextureView {
+        depth.texture().create_view(&wgpu::TextureViewDescriptor {
+            aspect: wgpu::TextureAspect::DepthOnly,
+            ..Default::default()
+        })
+    }
+
+    /** How shaders see the bind group of a depth with so many samples for each pixel. */
+    pub fn depth_layout(context: &GpuContext, samples: u32) -> wgpu::BindGroupLayout {
+        context
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("world depth"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: samples > 1,
+                    },
+                    count: None,
+                }],
+            })
+    }
+
+    /** Makes the image for a frame of this size, whose bright light glows or not. */
     pub fn new(
         context: &GpuContext,
         width: u32,
         height: u32,
         anti_aliasing: AntiAliasing,
         lighting: Lighting,
+        glows: bool,
     ) -> Option<WorldImage> {
         let format = Self::format_for(context, anti_aliasing, lighting)?;
         let scale = anti_aliasing.scale();
@@ -92,10 +129,23 @@ impl WorldImage {
         } else {
             (target("world", format, samples, read), None)
         };
-        let lights_fog = lighting == Lighting::Modern && FogLight::supported(context, format);
-        let depth_usage = if lights_fog { read } else { drawn };
+        let reads_depth = lighting == Lighting::Modern && Self::reads_depth(context);
+        let depth_usage = if reads_depth { read } else { drawn };
         let depth = target("world depth", DEPTH_FORMAT, samples, depth_usage);
-        let fog_light = lights_fog
+        let depth_group = reads_depth.then(|| {
+            let group = context
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("world depth"),
+                    layout: &Self::depth_layout(context, samples),
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&Self::readable(&depth)),
+                    }],
+                });
+            (next_resource_id(), group)
+        });
+        let fog_light = (reads_depth && FogLight::supported(context, format))
             .then(|| FogLight::new(context, &depth, format, [width, height], anti_aliasing))
             .flatten();
         // What the frame is made of, and how many samples its pixels have.
@@ -104,16 +154,26 @@ impl WorldImage {
             None => (&color, anti_aliasing),
         };
         let tone_curve = format == Self::HIGH_RANGE_FORMAT;
-        let bloom = Bloom::new(context, seen, seen_samples, [width, height], tone_curve);
-        let (pipeline, group) = Self::frame_pass(context, seen, &bloom, tone_curve, seen_samples);
+        let glows = glows && tone_curve;
+        let bloom = Bloom::new(context, seen, seen_samples, [width, height], glows);
+        let read_depth = (reads_depth && tone_curve).then_some(&depth);
+        let sun_rays = SunRays::new(context, seen, read_depth, seen_samples, [width, height]);
+        let ambient_occlusion = read_depth.and_then(|depth| {
+            AmbientOcclusion::new(context, seen, depth, seen_samples, [width, height])
+        });
+        let lights = [&bloom.view, &sun_rays.view];
+        let (pipeline, group) = Self::frame_pass(context, seen, lights, tone_curve, seen_samples);
         Some(WorldImage {
             color,
             depth,
+            depth_group,
             resolved,
             format,
             size,
             anti_aliasing,
             bloom,
+            sun_rays,
+            ambient_occlusion,
             fog_light,
             pipeline,
             group,
@@ -123,7 +183,7 @@ impl WorldImage {
     fn frame_pass(
         context: &GpuContext,
         color: &wgpu::TextureView,
-        bloom: &Bloom,
+        lights: [&wgpu::TextureView; 2],
         tone_curve: bool,
         anti_aliasing: AntiAliasing,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroup) {
@@ -156,6 +216,16 @@ impl WorldImage {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -201,11 +271,15 @@ impl WorldImage {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&bloom.view),
+                    resource: wgpu::BindingResource::TextureView(lights[0]),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(lights[1]),
                 },
             ],
         });

@@ -9,10 +9,10 @@ use liberty_platform::{GameWindow, Log, Rectangle, SurfaceTarget};
 
 use crate::interop::{GpuContext, Recorder, RecorderRef, Viewport, next_resource_id};
 use crate::output_mode::OutputMode;
-use crate::scene::SceneLights;
+use crate::scene::{SceneLights, SmallEffects};
 use crate::shaders::ShaderCode;
 use crate::world_image::WorldImage;
-use crate::{AntiAliasing, Lighting, PixelRectangle};
+use crate::{AntiAliasing, EffectsQuality, Lighting, PixelRectangle, SmallEffectsView};
 use glam::Vec4;
 
 pub(crate) const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -66,6 +66,12 @@ pub(crate) struct GraphicsDevice {
     world: Option<WorldImage>,
     world_bound: bool,
     lighting: Lighting,
+    bloom: bool,
+    effects_quality: EffectsQuality,
+    small_effects: Option<SmallEffects>,
+    /** Which of them draws go into, or 0 if they go into the world itself. */
+    small_step: u32,
+    worlds_begun: u64,
 
     screen_module: wgpu::ShaderModule,
     present_layout: wgpu::BindGroupLayout,
@@ -375,6 +381,11 @@ impl GraphicsDevice {
             world: None,
             world_bound: false,
             lighting: Lighting::default(),
+            bloom: true,
+            effects_quality: EffectsQuality::default(),
+            small_effects: None,
+            small_step: 0,
+            worlds_begun: 0,
             screen_module,
             present_layout,
             present_pipeline_layout,
@@ -521,7 +532,8 @@ impl GraphicsDevice {
         self.depth_view = Some(depth_texture.create_view(&wgpu::TextureViewDescriptor::default()));
         self.color_texture = Some(color_texture);
         self.depth_texture = Some(depth_texture);
-        self.world = WorldImage::new(&self.context, width, height, anti_aliasing, lighting);
+        self.world = self.make_world(anti_aliasing);
+        self.make_small_effects();
 
         if target_window != 0 && !self.create_swap_chain(target_window) {
             self.destroy_targets();
@@ -531,17 +543,112 @@ impl GraphicsDevice {
         self.color_view.is_some() && self.depth_view.is_some()
     }
 
+    fn make_world(&self, anti_aliasing: AntiAliasing) -> Option<WorldImage> {
+        let (width, height) = (self.width, self.height);
+        WorldImage::new(
+            &self.context,
+            width,
+            height,
+            anti_aliasing,
+            self.lighting,
+            self.bloom,
+        )
+    }
+
+    /** Sets whether bright light glows. Not to be called while the world is drawn. */
+    pub fn set_bloom(&mut self, shown: bool) {
+        if std::mem::replace(&mut self.bloom, shown) != shown
+            && let Some(world) = &self.world
+        {
+            self.world = self.make_world(world.anti_aliasing);
+            self.make_small_effects();
+        }
+    }
+
+    /** Not to be called while the world is drawn. */
+    pub fn set_effects_quality(&mut self, quality: EffectsQuality) {
+        if std::mem::replace(&mut self.effects_quality, quality) != quality {
+            self.make_small_effects();
+        }
+    }
+
+    fn make_small_effects(&mut self) {
+        let world = self.world.as_ref().filter(|world| {
+            self.effects_quality.most_lost().is_some()
+                && world.depth_group.is_some()
+                && world.format == WorldImage::HIGH_RANGE_FORMAT
+        });
+        self.small_effects = world.and_then(|world| {
+            SmallEffects::new(&self.context, &world.depth, world.anti_aliasing, world.size)
+        });
+    }
+
+    /** What to choose sprites by that can be drawn into a smaller image. None if there is no such image for the world that is
+    drawn. */
+    pub fn small_effects_view(&self) -> Option<SmallEffectsView> {
+        let world = self.modern_world()?;
+        self.small_effects.as_ref()?;
+        let scale = world.anti_aliasing.scale() as f32;
+        Some(SmallEffectsView {
+            frame: world.size.map(|length| length as f32 / scale),
+            scale,
+            most_lost: self.effects_quality.most_lost()?,
+        })
+    }
+
+    /** Has the next draws go into an image that is smaller by so many steps, or into the world itself. */
+    pub fn draw_effects_into(&mut self, step: u32) {
+        if self.small_step == step {
+            return;
+        }
+        self.small_step = step;
+        if step == 0 {
+            self.bind_world();
+        } else if let (Some(small), Some(world)) = (&self.small_effects, &self.world) {
+            let mut recorder = self.recorder.borrow_mut();
+            small.begin(&mut recorder, step, world.anti_aliasing.scale());
+        }
+    }
+
+    /** Lays what was drawn into the image of this step over the world. */
+    pub fn lay_effects(&mut self, step: u32) {
+        self.draw_effects_into(0);
+        if let (Some(small), Some(world)) = (&self.small_effects, &self.world) {
+            small.lay(&mut self.recorder.borrow_mut(), step, world);
+        }
+    }
+
+    /** How many times a world was begun, to tell one from the next. */
+    pub fn worlds_begun(&self) -> u64 {
+        self.worlds_begun
+    }
+
+    pub fn draws_small_effects(&self) -> bool {
+        self.small_step != 0
+    }
+
     pub fn begin_world(&mut self) {
+        if self.world.is_some() {
+            self.bind_world();
+            self.world_bound = true;
+            self.small_step = 0;
+            self.worlds_begun += 1;
+            if let Some(small) = &self.small_effects {
+                small.begin_world();
+            }
+        }
+    }
+
+    fn bind_world(&self) {
         if let Some(world) = &self.world {
             self.recorder.borrow_mut().set_targets(
                 Some(world.color.clone()),
                 world.format,
                 Some(world.depth.clone()),
                 world.anti_aliasing.samples(),
-                world.anti_aliasing.scale(),
+                world.anti_aliasing.scale() as f32,
                 world.size,
             );
-            self.world_bound = true;
         }
     }
 
@@ -558,6 +665,15 @@ impl GraphicsDevice {
     /** The image that draws of the modern way go into. */
     pub fn modern_world(&self) -> Option<&WorldImage> {
         self.world.as_ref().filter(|_| self.in_modern_world())
+    }
+
+    /** The depth of the world in the size of what draws go into, if their shaders can read that. */
+    pub fn world_depth(&self) -> Option<&(u64, wgpu::BindGroup)> {
+        let world = self.modern_world()?;
+        match (&self.small_effects, self.small_step) {
+            (Some(small), step @ 1..) => Some(small.depth(step)),
+            _ => world.depth_group.as_ref(),
+        }
     }
 
     pub fn end_world(&mut self) -> bool {
@@ -577,6 +693,7 @@ impl GraphicsDevice {
                 recorder.resolve(&world.color, resolved);
             }
             world.bloom.spread(&mut recorder);
+            world.sun_rays.end_world(&mut recorder);
             recorder.present(target, &world.pipeline, &world.group, &viewport);
         }
         self.bind_targets();
@@ -654,7 +771,7 @@ impl GraphicsDevice {
         self.recorder.borrow_mut().submit();
         self.recorder
             .borrow_mut()
-            .set_targets(None, COLOR_FORMAT, None, 1, 1, [0, 0]);
+            .set_targets(None, COLOR_FORMAT, None, 1, 1.0, [0, 0]);
         self.present_groups = None;
         self.surface_config = None;
         self.color_view = None;
@@ -662,6 +779,7 @@ impl GraphicsDevice {
         self.depth_view = None;
         self.depth_texture = None;
         self.world = None;
+        self.small_effects = None;
         self.world_bound = false;
         self.window = 0;
         self.width = 0;
@@ -674,7 +792,7 @@ impl GraphicsDevice {
             COLOR_FORMAT,
             self.depth_view.clone(),
             1,
-            1,
+            1.0,
             [self.width, self.height],
         );
     }

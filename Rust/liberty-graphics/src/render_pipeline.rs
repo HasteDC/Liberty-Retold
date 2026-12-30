@@ -25,6 +25,7 @@ use crate::{
     PipelineIndexBuffer, PipelineLight, PipelineTexture, PipelineVertexBuffer, PixelFormat,
     PixelRectangle, RenderStates, ScreenArea, SpriteRange, StageStates, TextureOperation,
 };
+use crate::{EffectsQuality, ShadowSettings, SmallEffectsView};
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
 pub type RenderPipelineRef = Rc<RefCell<RenderPipeline>>;
@@ -1007,6 +1008,55 @@ impl RenderPipeline {
         self.state.end_surroundings(&self.device)
     }
 
+    /** Holds from the next time that shadows are thrown. The maps are made anew if anything differs from before. */
+    pub fn set_shadows(&mut self, settings: ShadowSettings) {
+        self.state.set_shadows(settings);
+    }
+
+    /** Sets whether every frame waits for the monitor (1) or not (0). */
+    pub fn set_sync_interval(&mut self, interval: u32) {
+        self.sync_interval = if FrameClock::fixed_frame_seconds() > 0.0 {
+            0
+        } else {
+            interval.min(1)
+        };
+    }
+
+    /** Sets whether bright light glows. Not to be called while the world is drawn. */
+    pub fn set_bloom(&mut self, shown: bool) {
+        self.device.set_bloom(shown);
+    }
+
+    /** Not to be called while the world is drawn. */
+    pub fn set_effects_quality(&mut self, quality: EffectsQuality) {
+        self.device.set_effects_quality(quality);
+    }
+
+    /** What to choose sprites by that can be drawn into a smaller image. None if there is no such image now. */
+    pub fn small_effects_view(&self) -> Option<SmallEffectsView> {
+        self.device.small_effects_view()
+    }
+
+    /** How many times a world was begun, to tell one from the next. */
+    pub fn worlds_begun(&self) -> u64 {
+        self.device.worlds_begun()
+    }
+
+    /** Has the next sprites go into an image that is half as large by every step, or into the world itself with step 0. */
+    pub fn draw_effects_into(&mut self, step: u32) {
+        self.device.draw_effects_into(step);
+    }
+
+    /** Lays what was drawn into the image of this step over the world. */
+    pub fn lay_effects(&mut self, step: u32) {
+        self.device.lay_effects(step);
+    }
+
+    /** Whether the graphics card is a part of the processor, and has to share its memory. */
+    pub fn is_integrated(&self) -> bool {
+        self.device.context().adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu
+    }
+
     /** Has parts throw shadows in the light of the sun, which is one of the listed lights, until `end_shadows`.
     `planets` are the places of the nearest ones, seen from the camera, and their radii, and `short` is what short shadows
     are like, if there will be any. Returns whether there is a sun, and the pipeline can do so. */
@@ -1095,6 +1145,22 @@ impl RenderPipeline {
     pub fn light_fog(&mut self, fog: &SunlitFog) {
         if self.buffers_created {
             self.state.light_fog(&self.device, fog);
+        }
+    }
+
+    /** Takes light from all sides away where it does not get to, in corners and recesses of all that is drawn already. The
+    projection has to be the one it was drawn with. */
+    pub fn darken_corners(&mut self) {
+        if self.buffers_created {
+            self.state.darken_corners(&self.device);
+        }
+    }
+
+    /** Has the light of the sun spill over what stands before it. The world has to be complete and to have its depth still, and
+    the projection has to be the one it was drawn with. */
+    pub fn spill_sunlight(&mut self) {
+        if self.buffers_created {
+            self.state.spill_sunlight(&self.device);
         }
     }
 
@@ -1298,11 +1364,7 @@ impl RenderPipeline {
         }
 
         let flip = requested.flip && !self.options.broken_flip;
-        self.sync_interval = if FrameClock::fixed_frame_seconds() > 0.0 {
-            0
-        } else {
-            requested.presentation_interval.min(1)
-        };
+        self.set_sync_interval(requested.presentation_interval);
 
         self.buffers = BuffersInfo {
             width: requested.width,

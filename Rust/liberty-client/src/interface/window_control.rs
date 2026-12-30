@@ -11,6 +11,7 @@ use crate::interface::ButtonSpec;
 use crate::interface::CargoBarControl;
 use crate::interface::CargoBarSpec;
 use crate::interface::ControlNotification;
+use crate::interface::DropDown;
 use crate::interface::EditControl;
 use crate::interface::FrameSides;
 use crate::interface::IControlOwner;
@@ -61,7 +62,7 @@ use crate::interface::window3_d_on_close;
 use crate::interface::window3_d_turn_to;
 use crate::screens::ToolTip;
 use crate::screens::ToolTipInfo;
-use glam::{Affine3, Mat3, Vec3};
+use glam::{Affine3, Mat3, Vec2, Vec3};
 use liberty_engine::cameras::IRenderCamera;
 use liberty_engine::scene::PartName;
 use liberty_files::ini::IniReader;
@@ -513,6 +514,12 @@ pub trait WindowControl: Window3D + IDataViewOwner {
         cycle.set_scroll_value(0.0);
         cycle.ui_scroll_base().horizontal.set(horizontal);
         cycle
+    }
+    /** `position` is the upper left corner of its box. */
+    fn create_drop_down(&self, name: Option<&str>, position: Vec3, size: Vec2) -> Rc<DropDown> {
+        let drop_down: Rc<DropDown> = new_child(self, name, "DropDown", None);
+        drop_down.initialize(position, size);
+        drop_down
     }
     fn create_text_edit(
         &self,

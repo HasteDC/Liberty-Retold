@@ -2,7 +2,7 @@ use std::cell::{Ref, RefCell};
 use std::hash::{Hash, Hasher};
 use std::rc::{Rc, Weak};
 
-use crate::resources::{Texture, TextureGlow};
+use crate::resources::{Texture, TextureDetail, TextureGlow};
 use crate::{PixelFormat, PixelRectangle, RenderPipeline};
 
 struct PipelineTextureData {
@@ -82,6 +82,16 @@ impl PipelineTexture {
             .borrow()
             .as_ref()
             .map(Texture::glow)
+            .unwrap_or_default()
+    }
+
+    /** How much of it is lost when it is drawn smaller. */
+    pub fn detail(&self) -> TextureDetail {
+        self.0
+            .resource
+            .borrow()
+            .as_ref()
+            .map(Texture::detail)
             .unwrap_or_default()
     }
 

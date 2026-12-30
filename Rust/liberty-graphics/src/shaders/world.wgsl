@@ -8,6 +8,8 @@ override tone_curve: bool = false;
 // The glow around bright light, a quarter as large as the frame.
 @group(0) @binding(1) var glow: texture_2d<f32>;
 @group(0) @binding(2) var glow_sampler: sampler;
+// The light of the sun that spills over what stands before it, of the same size.
+@group(0) @binding(3) var sun_rays: texture_2d<f32>;
 
 const DISPLAY_GAMMA: f32 = 2.2;
 // Energy is shown as it is up to here, and what is brighter gets closer and closer to white. Red, green and blue do so
@@ -25,13 +27,25 @@ fn toned(colour: vec3<f32>, glowing: vec3<f32>) -> vec3<f32> {
 // brighter than white stays smooth.
 fn displayed(colour: vec4<f32>, glowing: vec3<f32>) -> vec4<f32> {
     if (tone_curve) {
-        return vec4<f32>(toned(colour.rgb, glowing), saturate(colour.a));
+        return vec4<f32>(toned(colour.rgb, glowing), 1.0);
     }
     return saturate(colour);
 }
 
+// The display has 256 steps of each colour, which show as lines in even fog. Pixels between two steps take one or the other, in
+// a pattern too fine to be seen.
+fn dithered(colour: vec4<f32>, position: vec4<f32>) -> vec4<f32> {
+    if (!tone_curve) {
+        return colour;
+    }
+    let place = floor(position.xy);
+    let along = vec3<f32>(place.x, place.x + 47.0, place.x + 113.0) * 0.06711056 + place.y * 0.00583715;
+    return vec4<f32>(colour.rgb + (fract(52.9829189 * fract(along)) - 0.5) / 255.0, colour.a);
+}
+
 fn glow_at(position: vec4<f32>, world_size: vec2<u32>) -> vec3<f32> {
-    return textureSampleLevel(glow, glow_sampler, position.xy / vec2<f32>(world_size), 0.0).rgb;
+    let place = position.xy / vec2<f32>(world_size);
+    return textureSampleLevel(glow, glow_sampler, place, 0.0).rgb + textureSampleLevel(sun_rays, glow_sampler, place, 0.0).rgb;
 }
 
 @fragment
@@ -44,7 +58,7 @@ fn world_pixel_main(input: ScreenVertex) -> @location(0) vec4<f32> {
             sum += displayed(textureLoad(world, origin + vec2<u32>(x, y), 0), glowing);
         }
     }
-    return sum / f32(world_scale * world_scale);
+    return dithered(sum / f32(world_scale * world_scale), input.position);
 }
 
 @fragment
@@ -56,5 +70,5 @@ fn world_samples_pixel_main(input: ScreenVertex) -> @location(0) vec4<f32> {
     for (var index = 0u; index < count; index++) {
         sum += displayed(textureLoad(world_samples, position, index), glowing);
     }
-    return sum / f32(count);
+    return dithered(sum / f32(count), input.position);
 }

@@ -4,14 +4,41 @@ use crate::flight::NearObjects;
 use glam::Vec3;
 use liberty_engine::cameras::IRenderCamera;
 use liberty_game::common::ObjectType;
+use liberty_graphics::{ShadowQuality, ShadowSettings};
 use liberty_rendering::interop::RenderHost;
+use std::cell::Cell;
 use std::rc::Rc;
+
+thread_local! {
+    static SUN_SHADOWS_SETTINGS: Cell<ShadowSettings> = Cell::default();
+}
 
 /** Has the ships, stations and asteroids around the player throw shadows in the light of the sun. They do so apart from the view of
 the player, so that the shadow of something behind them does not vanish. */
 pub struct SunShadows;
 
 impl SunShadows {
+    /** The value of the option is the place of a quality in ShadowQuality::ALL. */
+    pub fn set_quality(value: f32) {
+        let quality = ShadowQuality::ALL.get(value.round() as usize);
+        Self::change(|settings| settings.quality = quality.copied().unwrap_or_default());
+    }
+
+    pub fn set_distance(kilometers: f32) {
+        Self::change(|settings| settings.distance = f64::from(kilometers) * 1024.0);
+    }
+
+    pub fn set_asteroids(shown: bool) {
+        Self::change(|settings| settings.short = shown);
+    }
+
+    fn change(change: impl FnOnce(&mut ShadowSettings)) {
+        let mut settings = SUN_SHADOWS_SETTINGS.get();
+        change(&mut settings);
+        SUN_SHADOWS_SETTINGS.set(settings);
+        RenderHost::pipeline().borrow_mut().set_shadows(settings);
+    }
+
     pub fn throw(camera: &Rc<dyn IRenderCamera>) {
         let solars = NearObjects::solars(camera);
         let planets = Self::planets(&solars, camera);

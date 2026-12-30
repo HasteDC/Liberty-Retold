@@ -35,6 +35,7 @@ use crate::flight::PlanetaryRings;
 use crate::flight::PlanetaryRingsPlanetRing;
 use crate::flight::Space;
 use crate::flight::StarEffects;
+use crate::flight::SunRays;
 use crate::flight::SunShadows;
 use crate::interface::UserCommand;
 use glam::{Affine3, Mat3, Vec2, Vec3};
@@ -547,6 +548,7 @@ pub trait GameCamera: EngineCamera {
             OpenGl::disable(GlCapability::Fog);
         }
         self.draw_stars();
+        SunRays::spill(&camera);
         RenderHost::pipeline().borrow_mut().states().ambient = 0xFFFFFFFF;
 
         let mut background_color = CurrentSystem::get_background_color();

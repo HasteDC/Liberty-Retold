@@ -5,6 +5,26 @@ use crate::{
     StencilOperation,
 };
 
+/** Over which distance something flat fades out where it goes through something, instead of ending in a line. */
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Softness {
+    #[default]
+    Hard,
+    /** Before what lies behind it. */
+    Metres(f32),
+    /** Behind the surface of what lies before it, over a share of the size of each sprite. For draws of sprites. */
+    SpriteShare(f32),
+}
+
+impl Softness {
+    pub(crate) fn value(self) -> f32 {
+        match self {
+            Self::Hard => 0.0,
+            Self::Metres(value) | Self::SpriteShare(value) => value,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct RenderStates {
     pub z_enable: bool,
@@ -50,6 +70,8 @@ pub struct RenderStates {
     pub emissive_material_source: MaterialColorSource,
     pub color_write_enable: u32,
     pub blend_operation: BlendOperation,
+    /** For draws that are tested by the depth and do not write it, in a modern world. */
+    pub softness: Softness,
 }
 
 impl RenderStates {

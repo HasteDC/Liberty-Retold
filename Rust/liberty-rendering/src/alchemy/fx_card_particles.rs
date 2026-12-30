@@ -20,6 +20,8 @@ pub(crate) struct FxCardParticles {
     particles: RefCell<Vec<CardParticle>>,
     /** Where the last particles began and how they moved, on average, in the space of the appearance. */
     source: Cell<(Vec3, Vec3)>,
+    /** How many times the image was halved that they went into last. */
+    step: Cell<u32>,
 }
 
 impl FxCardParticles {
@@ -28,6 +30,7 @@ impl FxCardParticles {
             pool,
             particles: RefCell::new(Vec::new()),
             source: Cell::default(),
+            step: Cell::default(),
         }
     }
 
@@ -117,6 +120,24 @@ impl FxCardParticles {
                 position + velocity * particle.age,
             );
         }
+    }
+
+    /** How many times the image can be halved that they go into, if `lost` says what each step loses. To change to a smaller
+    image they have to lose clearly less than allowed, so that they do not go back and forth. */
+    pub fn choose_step(&self, lost: &[f32], most_lost: f32) -> u32 {
+        const CLEARLY_LESS: f32 = 0.8;
+        let before = self.step.get() as usize;
+        let fits = |(index, lost): (usize, &f32)| {
+            let most = if index < before { 1.0 } else { CLEARLY_LESS };
+            *lost <= most_lost * most
+        };
+        let step = lost
+            .iter()
+            .enumerate()
+            .take_while(|&step| fits(step))
+            .count() as u32;
+        self.step.set(step);
+        step
     }
 
     /** Another appearance has taken this slot. */

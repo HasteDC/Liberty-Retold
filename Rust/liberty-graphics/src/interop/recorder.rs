@@ -173,7 +173,11 @@ pub(crate) struct DrawBindings<'a> {
     pub constants: (u64, &'a wgpu::BindGroup),
     pub constant_offsets: [u32; 4],
     pub textures: (u64, &'a wgpu::BindGroup),
-    pub lights: Option<(u64, &'a wgpu::BindGroup)>,
+    /** The lights and maps of the scene, or the depth of the world, for draws whose shader reads one of them. */
+    pub surroundings: Option<(u64, &'a wgpu::BindGroup)>,
+    /** Whether that is the depth, which nothing may write then. */
+    pub reads_depth: bool,
+    pub writes_depth: bool,
     pub vertices: (u64, &'a wgpu::Buffer, u64),
     /** The values that vertices do not have themselves, and the place of a single copy. */
     pub defaults: (u64, &'a wgpu::Buffer, u64),
@@ -209,7 +213,7 @@ struct PassBindings {
     pipeline: Option<u64>,
     constants: Option<(u64, [u32; 4])>,
     textures: Option<u64>,
-    lights: Option<u64>,
+    surroundings: Option<u64>,
     vertices: Option<(u64, u64)>,
     defaults: Option<(u64, u64)>,
     indices: Option<(u64, u64)>,
@@ -223,6 +227,8 @@ pub(crate) struct Recorder {
     encoder: Option<wgpu::CommandEncoder>,
     ahead: Option<wgpu::CommandEncoder>,
     pass: Option<wgpu::RenderPass<'static>>,
+    /** Whether shaders read the depth in this pass, so that it cannot be written. */
+    pass_reads_depth: bool,
     color: Option<wgpu::TextureView>,
     color_format: wgpu::TextureFormat,
     depth: Option<wgpu::TextureView>,
@@ -259,6 +265,7 @@ impl Recorder {
             encoder: None,
             ahead: None,
             pass: None,
+            pass_reads_depth: false,
             color: None,
             color_format: COLOR_FORMAT,
             depth: None,
@@ -310,7 +317,7 @@ impl Recorder {
         color_format: wgpu::TextureFormat,
         depth: Option<wgpu::TextureView>,
         samples: u32,
-        scale: u32,
+        scale: f32,
         target_size: [u32; 2],
     ) {
         self.end_pass();
@@ -318,12 +325,13 @@ impl Recorder {
         self.color_format = color_format;
         self.depth = depth;
         self.samples = samples;
-        self.scale = scale as f32;
+        self.scale = scale;
         self.target_size = target_size;
     }
 
     pub fn end_pass(&mut self) {
         self.pass = None;
+        self.pass_reads_depth = false;
     }
 
     fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
@@ -347,6 +355,30 @@ impl Recorder {
     }
 
     fn begin_pass(&mut self, color: wgpu::LoadOp<wgpu::Color>, depth: wgpu::LoadOp<f32>) -> bool {
+        let depth = wgpu::Operations {
+            load: depth,
+            store: wgpu::StoreOp::Store,
+        };
+        self.begin_pass_with(color, Some(depth))
+    }
+
+    /** Begins a pass in which draws are tested by the depth and shaders read it. */
+    fn begin_reading_pass(&mut self) {
+        self.pass_reads_depth = self.begin_pass_with(wgpu::LoadOp::Load, None);
+    }
+
+    /** Has the next draw begin a pass that may write the depth, unless it is in one. */
+    fn end_reading_pass(&mut self) {
+        if self.pass_reads_depth {
+            self.end_pass();
+        }
+    }
+
+    fn begin_pass_with(
+        &mut self,
+        color: wgpu::LoadOp<wgpu::Color>,
+        depth: Option<wgpu::Operations<f32>>,
+    ) -> bool {
         self.end_pass();
         let (Some(color_view), Some(depth_view)) = (self.color.clone(), self.depth.clone()) else {
             return false;
@@ -365,11 +397,8 @@ impl Recorder {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: depth,
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: Some(wgpu::Operations {
+                depth_ops: depth,
+                stencil_ops: depth.map(|_| wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
                 }),
@@ -424,6 +453,11 @@ impl Recorder {
 
     pub fn draw(&mut self, bindings: &DrawBindings<'_>, call: DrawCall<'_>) {
         let limit = self.context.device.limits().max_texture_dimension_2d as f32;
+        if bindings.reads_depth && !self.pass_reads_depth {
+            self.begin_reading_pass();
+        } else if bindings.writes_depth {
+            self.end_reading_pass();
+        }
         if self.pass().is_none() {
             return;
         }
@@ -443,11 +477,11 @@ impl Recorder {
             pass.set_bind_group(1, bindings.textures.1, &[]);
             bound.textures = Some(bindings.textures.0);
         }
-        if let Some((id, group)) = bindings.lights
-            && bound.lights != Some(id)
+        if let Some((id, group)) = bindings.surroundings
+            && bound.surroundings != Some(id)
         {
             pass.set_bind_group(2, group, &[]);
-            bound.lights = Some(id);
+            bound.surroundings = Some(id);
         }
         if bound.vertices != Some((bindings.vertices.0, bindings.vertices.2)) {
             pass.set_vertex_buffer(0, bindings.vertices.1.slice(bindings.vertices.2..));
@@ -506,6 +540,7 @@ impl Recorder {
         viewport: &Viewport,
     ) {
         let limit = self.context.device.limits().max_texture_dimension_2d as f32;
+        self.end_reading_pass();
         if self.pass().is_none() {
             return;
         }
@@ -522,6 +557,7 @@ impl Recorder {
     }
 
     pub fn draw_external(&mut self, draw: impl FnOnce(&mut wgpu::RenderPass<'static>)) {
+        self.end_reading_pass();
         let Some(pass) = self.pass() else {
             return;
         };
@@ -582,14 +618,14 @@ impl Recorder {
         self.recorded = true;
     }
 
-    /** Draws over a whole picture with what `bind` sets, or only over the part of the frame a viewport covers. `size` is
-    that of the picture. What is there already is kept in the second case alone. */
+    /** Draws into a picture that is cleared before, or only into the part of the frame a viewport covers, where what is there
+    already is kept. `size` is that of the picture. */
     pub fn draw_picture(
         &mut self,
         target: &wgpu::TextureView,
         size: [u32; 2],
         part: Option<&Viewport>,
-        bind: impl FnOnce(&mut wgpu::RenderPass<'_>),
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) {
         self.end_pass();
         let scale = self.scale;
@@ -622,8 +658,37 @@ impl Recorder {
             let bottom = edge(part.top_left_y + part.height, size[1]);
             pass.set_scissor_rect(left, top, right - left, bottom - top);
         }
-        bind(&mut pass);
-        pass.draw(0..3, 0..1);
+        draw(&mut pass);
+        drop(pass);
+        self.recorded = true;
+    }
+
+    /** Draws into a depth of its own, which is cleared before. */
+    pub fn draw_depth(
+        &mut self,
+        target: &wgpu::TextureView,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        self.end_pass();
+        let mut pass = self
+            .encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: target,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                }),
+                ..Default::default()
+            });
+        draw(&mut pass);
         drop(pass);
         self.recorded = true;
     }

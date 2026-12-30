@@ -5,7 +5,7 @@ use liberty_platform::{Log, LogSeverity};
 
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
-use crate::resources::{BlockDecoder, PixelConversion, TextureGlow};
+use crate::resources::{BlockDecoder, PixelConversion, TextureDetail, TextureGlow};
 use crate::{PixelFormat, PixelRectangle};
 
 #[derive(Clone, Copy)]
@@ -29,6 +29,7 @@ pub(crate) struct Texture {
     is_decoded: bool,
     used: Rc<Cell<u64>>,
     glow: Cell<TextureGlow>,
+    detail: Cell<TextureDetail>,
     has_holes: Cell<bool>,
 }
 
@@ -154,6 +155,7 @@ impl Texture {
             is_decoded: decoded,
             used: Rc::new(Cell::new(0)),
             glow: Cell::default(),
+            detail: Cell::default(),
             has_holes: Cell::new(true),
         })
     }
@@ -176,6 +178,10 @@ impl Texture {
         self.glow.get()
     }
 
+    pub fn detail(&self) -> TextureDetail {
+        self.detail.get()
+    }
+
     /** Whether some of it may be left out, if it is drawn by whether it is opaque. */
     pub fn has_holes(&self) -> bool {
         self.has_holes.get()
@@ -186,6 +192,8 @@ impl Texture {
             let (width, height) = (self.width, self.height);
             self.glow
                 .set(TextureGlow::of(self.format, pixels, width, height, pitch));
+            self.detail
+                .set(TextureDetail::of(self.format, pixels, width, height, pitch));
             if self.format == PixelFormat::Dxt1 {
                 self.has_holes.set(BlockDecoder::has_holes(pixels));
             }

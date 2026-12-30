@@ -150,6 +150,10 @@ struct Stages {
     specular_enable: u32,
     no_texture: vec4<f32>,
     point_filters: vec4<u32>,
+    // Over how many metres it fades out before what lies behind it, or over which share of the size of a sprite, and whether its
+    // colour does so instead of its alpha.
+    softness: f32,
+    softens_color: u32,
 };
 
 struct Draw {
@@ -528,6 +532,10 @@ var<private> texels: array<vec4<f32>, 4>;
 
 @fragment
 fn pixel_main(input: PixelInput) -> @location(0) vec4<f32> {
+    return drawn_pixel(input);
+}
+
+fn drawn_pixel(input: PixelInput) -> vec4<f32> {
     sample_textures(input);
     return finished_pixel(textured_pixel(input), input);
 }
@@ -593,6 +601,14 @@ fn textured_pixel(input: PixelInput) -> vec4<f32> {
     return current;
 }
 
+// How much of a pixel is left before the fog hides it, from 0 to 1.
+fn left_in_fog(input: PixelInput) -> f32 {
+    if (pixel.fog_enable == 0u) {
+        return 1.0;
+    }
+    return select(input.fog.x, fog_factor(pixel.fog_table_mode, input.fog.y), pixel.fog_table_mode != 0u);
+}
+
 fn finished_pixel(textured: vec4<f32>, input: PixelInput) -> vec4<f32> {
     var color = textured;
     if (pixel.specular_enable != 0u) {
@@ -602,8 +618,7 @@ fn finished_pixel(textured: vec4<f32>, input: PixelInput) -> vec4<f32> {
         discard;
     }
     if (pixel.fog_enable != 0u) {
-        let fog = select(input.fog.x, fog_factor(pixel.fog_table_mode, input.fog.y), pixel.fog_table_mode != 0u);
-        color = vec4<f32>(lerp3(pixel.fog_color.rgb, color.rgb, fog), color.a);
+        color = vec4<f32>(lerp3(pixel.fog_color.rgb, color.rgb, left_in_fog(input)), color.a);
     }
     return color;
 }

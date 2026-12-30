@@ -6,6 +6,7 @@ use std::rc::Rc;
 use bytemuck::Pod;
 use liberty_platform::{Log, LogSeverity, VertexFormat};
 
+use crate::ShadowSettings;
 use crate::copy_place::CopyValues;
 use crate::fixed_function::{
     BlendKey, DepthStencilKey, DrawConstants, FixedFunctionConstants, LightingConstants,
@@ -15,6 +16,7 @@ use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawBindings, DrawCall, GpuContext, RecorderRef, Viewport, next_resource_id};
 use crate::scene::{KeptDraw, ReplayKey, SceneLights, SunShadows, Surroundings};
 use crate::shaders::ShaderCode;
+use crate::world_image::WorldImage;
 use crate::{
     BlendFactor, BlendOperation, CompareFunction, CopyPlace, CullMode, FillMode, StencilOperation,
     TextureAddress, TextureFilter,
@@ -38,6 +40,17 @@ pub(crate) struct PipelineKey {
     pub depth_format: wgpu::TextureFormat,
     pub samples: u32,
     pub pixel_lighting: bool,
+    pub softness: SoftnessKind,
+    pub small_effects: bool,
+}
+
+/** How a draw fades out where it goes through something, by the shaders it takes. */
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub(crate) enum SoftnessKind {
+    #[default]
+    Hard,
+    Metres,
+    SpriteShare,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,6 +62,9 @@ pub(crate) struct OutputStates {
     pub viewport: Viewport,
     /** Whether the light is worked out for every pixel instead of every vertex. */
     pub pixel_lighting: bool,
+    pub softness: SoftnessKind,
+    /** Whether it goes into a smaller image, which is laid over the world later. */
+    pub small_effects: bool,
 }
 
 #[derive(Clone)]
@@ -124,6 +140,10 @@ pub(crate) struct FixedFunctionDevice {
     constants_layout: wgpu::BindGroupLayout,
     textures_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
+    /** For draws that are soft, if the device can read the depth of the world. */
+    soft_module: Option<wgpu::ShaderModule>,
+    /** The depth of the world, for draws that are soft. */
+    pub world_depth: Option<(u64, wgpu::BindGroup)>,
     defaults: (u64, wgpu::Buffer),
     dummy_plane: wgpu::TextureView,
     dummy_cube: wgpu::TextureView,
@@ -143,7 +163,7 @@ pub(crate) struct FixedFunctionDevice {
 }
 
 impl FixedFunctionDevice {
-    pub fn new(device: &GraphicsDevice) -> Self {
+    pub fn new(device: &GraphicsDevice, shadows: ShadowSettings) -> Self {
         let context = device.context().clone();
         let gpu = &context.device;
         let shader = |name| {
@@ -153,6 +173,7 @@ impl FixedFunctionDevice {
             })
         };
         let module = shader("FixedFunction");
+        let soft_module = WorldImage::reads_depth(&context).then(|| shader("SoftFixedFunction"));
 
         let constant_entries: Vec<wgpu::BindGroupLayoutEntry> = (0..4)
             .map(|slot| wgpu::BindGroupLayoutEntry {
@@ -217,7 +238,7 @@ impl FixedFunctionDevice {
             .lights_pixels()
             .then(|| {
                 let surroundings = Surroundings::new(&context, &constants_layout, &textures_layout);
-                let shadows = SunShadows::new(&context);
+                let shadows = SunShadows::new(&context, shadows);
                 let lights = SceneLights::new(&context, &surroundings, &shadows);
                 (surroundings, shadows, lights)
             })
@@ -283,6 +304,8 @@ impl FixedFunctionDevice {
             constants_layout,
             textures_layout,
             pipeline_layout,
+            soft_module,
+            world_depth: None,
             defaults: (next_resource_id(), defaults),
             dummy_plane,
             dummy_cube,
@@ -540,6 +563,51 @@ impl FixedFunctionDevice {
         };
         self.blend_states.insert(key, created);
         created
+    }
+
+    /** The alpha of the world is the share of what is seen there that is light from all sides. Solid draws of the scene shader
+    say so themselves. Of other draws none is known, and they leave as much of it as is seen through them. */
+    fn keeping_share(blend: Option<wgpu::BlendState>, of_scene: bool) -> Option<wgpu::BlendState> {
+        if blend.is_none() && of_scene {
+            return None;
+        }
+        let left = match blend {
+            Some(_) => wgpu::BlendFactor::OneMinusSrcAlpha,
+            None => wgpu::BlendFactor::Zero,
+        };
+        Some(wgpu::BlendState {
+            color: blend.map_or(wgpu::BlendComponent::REPLACE, |blend| blend.color),
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: left,
+                operation: wgpu::BlendOperation::Add,
+            },
+        })
+    }
+
+    /** The alpha of a smaller image for effects is how much is seen through them: all of it, if they only add light. */
+    fn keeping_sight(blend: wgpu::BlendState) -> wgpu::BlendState {
+        wgpu::BlendState {
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: match blend.color.dst_factor {
+                    wgpu::BlendFactor::OneMinusSrcAlpha => wgpu::BlendFactor::OneMinusSrcAlpha,
+                    _ => wgpu::BlendFactor::One,
+                },
+                operation: wgpu::BlendOperation::Add,
+            },
+            ..blend
+        }
+    }
+
+    pub fn set_shadows(&mut self, settings: ShadowSettings) {
+        if let Some(scene) = &mut self.scene
+            && scene.shadows.settings() != settings
+        {
+            scene.shadows = SunShadows::new(&self.context, settings);
+            scene.lights.set_shadow_maps(&scene.shadows);
+            self.pipelines.retain(|key, _| !key.pixel_lighting);
+        }
     }
 
     fn supported(factor: BlendFactor, source: bool) -> BlendFactor {
@@ -830,7 +898,50 @@ impl FixedFunctionDevice {
         self.layout(key.vertex_format);
         let buffers = self.layouts[&key.vertex_format].buffers();
         let scene = self.scene.as_ref().filter(|_| key.pixel_lighting);
-        let scene_constants = scene.map(|_| SceneLights::shader_constants(&self.context));
+        let scene_constants = scene.map(|scene| {
+            let mut constants = SceneLights::shader_constants(&self.context);
+            constants.extend(scene.shadows.shader_constants());
+            constants.push(("IS_SOLID", f64::from(u8::from(!key.blend.enable))));
+            constants
+        });
+        let blend_state = if key.small_effects {
+            blend.blend.map(Self::keeping_sight)
+        } else if key.color_format == WorldImage::HIGH_RANGE_FORMAT {
+            Self::keeping_share(blend.blend, scene.is_some())
+        } else {
+            blend.blend
+        };
+        if key.softness == SoftnessKind::SpriteShare {
+            // The shader tests the depth itself, and shows a little of what is behind it.
+            depth_stencil.depth_compare = Some(wgpu::CompareFunction::Always);
+        }
+        let is_soft = key.softness != SoftnessKind::Hard;
+        let soft = self.soft_module.as_ref().filter(|_| is_soft).map(|module| {
+            let depth_layout = WorldImage::depth_layout(&self.context, key.samples);
+            let layout = wgpu::PipelineLayoutDescriptor {
+                label: Some("soft"),
+                bind_group_layouts: &[
+                    Some(&self.constants_layout),
+                    Some(&self.textures_layout),
+                    Some(&depth_layout),
+                ],
+                immediate_size: 0,
+            };
+            let of_sprites = key.softness == SoftnessKind::SpriteShare;
+            let vertex_entry = if of_sprites {
+                "sprite_vertex_main"
+            } else {
+                "vertex_main"
+            };
+            let pixel_entry = match (of_sprites, key.samples > 1) {
+                (false, false) => "soft_pixel_main",
+                (false, true) => "soft_samples_pixel_main",
+                (true, false) => "soft_sprite_pixel_main",
+                (true, true) => "soft_sprite_samples_pixel_main",
+            };
+            let layout = self.context.device.create_pipeline_layout(&layout);
+            (module, layout, vertex_entry, pixel_entry)
+        });
         let (module, pipeline_layout, vertex_entry, pixel_entry, pixel_constants) = match scene {
             Some(scene) => (
                 &scene.module,
@@ -839,13 +950,18 @@ impl FixedFunctionDevice {
                 "scene_pixel_main",
                 scene_constants.as_deref().unwrap_or_default(),
             ),
-            None => (
-                &self.module,
-                &self.pipeline_layout,
-                "vertex_main",
-                "pixel_main",
-                [].as_slice(),
-            ),
+            None => {
+                let (module, layout, vertex, pixel) = match &soft {
+                    Some((module, layout, vertex, pixel)) => (*module, layout, *vertex, *pixel),
+                    None => (
+                        &self.module,
+                        &self.pipeline_layout,
+                        "vertex_main",
+                        "pixel_main",
+                    ),
+                };
+                (module, layout, vertex, pixel, [].as_slice())
+            }
         };
         let strip = matches!(
             key.topology,
@@ -872,7 +988,7 @@ impl FixedFunctionDevice {
                         },
                         targets: &[Some(wgpu::ColorTargetState {
                             format: key.color_format,
-                            blend: blend.blend,
+                            blend: blend_state,
                             write_mask: blend.write_mask,
                         })],
                     }),
@@ -1042,6 +1158,8 @@ impl FixedFunctionDevice {
             depth_format: self.depth_format,
             samples,
             pixel_lighting: output.pixel_lighting,
+            softness: output.softness,
+            small_effects: output.small_effects,
         };
         let pipeline_id = self.pipeline(key);
         let (constants_id, constant_offsets) = self.constants_binding();
@@ -1054,16 +1172,22 @@ impl FixedFunctionDevice {
         let Some((texture_id, textures)) = self.texture_groups.get(texture_group) else {
             return;
         };
+        let is_soft = output.softness != SoftnessKind::Hard;
         let bindings = DrawBindings {
             pipeline: (pipeline_id, pipeline),
             constants: (constants_id, constants),
             constant_offsets,
             textures: (*texture_id, textures),
-            lights: self
-                .scene
-                .as_ref()
-                .filter(|_| output.pixel_lighting)
-                .and_then(|scene| scene.lights.group()),
+            surroundings: if is_soft {
+                self.world_depth.as_ref().map(|(id, group)| (*id, group))
+            } else {
+                self.scene
+                    .as_ref()
+                    .filter(|_| output.pixel_lighting)
+                    .and_then(|scene| scene.lights.group())
+            },
+            reads_depth: is_soft,
+            writes_depth: output.depth_stencil.depth_write || output.depth_stencil.stencil_enable,
             vertices,
             defaults: (self.defaults.0, &self.defaults.1, 0),
             indices,

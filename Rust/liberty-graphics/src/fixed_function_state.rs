@@ -1,20 +1,22 @@
 use liberty_files::profile::ProfileSection;
 use liberty_platform::{FogMode, Log, LogSeverity, VertexFormat};
 
-use crate::Surface;
 use crate::fixed_function::{
     BlendKey, BoundTexture, DepthStencilKey, DrawConstants, FixedFunctionConstants,
     FixedFunctionDevice, LightConstants, LightingConstants, OutputStates, PixelConstants,
-    RasterizerKey, SamplerKey, StageConstants, TextureGroupKey, TransformConstants, WorldTransform,
+    RasterizerKey, SamplerKey, SoftnessKind, StageConstants, TextureGroupKey, TransformConstants,
+    WorldTransform,
 };
 use crate::graphics_device::GraphicsDevice;
 use crate::interop::{DrawCall, Viewport};
 use crate::scene::{PartLayout, ShadowConstants, ShadowReach, ShortShadows, SunShadows, SunlitFog};
 use crate::state_tables::StateTables;
 use crate::{
-    CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource, PipelineLight,
-    PipelineTexture, RenderPipeline, RenderStates, ScreenArea, StageStates, TextureFilter,
+    BlendFactor, CompareFunction, LightSelection, ListedLight, Material, MaterialColorSource,
+    PipelineLight, PipelineTexture, RenderPipeline, RenderStates, ScreenArea, Softness,
+    StageStates, TextureFilter,
 };
+use crate::{ShadowSettings, Surface};
 use glam::{Affine3, Mat4, Vec3, Vec4};
 
 const STAGE_COUNT: usize = RenderPipeline::STAGE_COUNT;
@@ -40,6 +42,7 @@ type LightingKey = (
 type PixelKey = (
     (u32, u32, u32, u32, u32, bool),
     (FogMode, FogMode, bool, bool, CompareFunction, u32, bool),
+    (u32, BlendFactor),
 );
 
 pub(crate) struct FixedFunctionState {
@@ -52,6 +55,7 @@ pub(crate) struct FixedFunctionState {
     stage_textures: [PipelineTexture; STAGE_COUNT],
     light_slots: Vec<PipelineLight>,
     functions: Option<FixedFunctionDevice>,
+    shadow_settings: ShadowSettings,
     view: Mat4,
     projection: Mat4,
     world: Mat4,
@@ -91,6 +95,7 @@ impl FixedFunctionState {
             stage_textures: std::array::from_fn(|_| PipelineTexture::none()),
             light_slots: Vec::new(),
             functions: None,
+            shadow_settings: ShadowSettings::default(),
             view: Mat4::IDENTITY,
             projection: Mat4::IDENTITY,
             world: Mat4::IDENTITY,
@@ -205,7 +210,7 @@ impl FixedFunctionState {
         self.viewport = viewport;
         self.screen_area = ScreenArea::default();
         if self.functions.is_none() {
-            self.functions = Some(FixedFunctionDevice::new(device));
+            self.functions = Some(FixedFunctionDevice::new(device, self.shadow_settings));
         }
         if !self.functions().is_valid() {
             Log::error("Liberty.Graphics: the fixed function shaders could not be made");
@@ -347,6 +352,10 @@ impl FixedFunctionState {
         }
     }
 
+    pub fn set_shadows(&mut self, settings: ShadowSettings) {
+        self.shadow_settings = settings;
+    }
+
     pub fn begin_shadows(
         &mut self,
         submission: u64,
@@ -355,6 +364,8 @@ impl FixedFunctionState {
     ) -> bool {
         let (wide, high) = (self.projection.x_axis.x, self.projection.y_axis.y);
         let spread = wide.recip().hypot(high.recip());
+        let settings = self.shadow_settings;
+        self.functions().set_shadows(settings);
         let Some(scene) = &mut self.functions().scene else {
             return false;
         };
@@ -425,14 +436,48 @@ impl FixedFunctionState {
         let Some(scene) = &mut self.functions().scene else {
             return;
         };
-        if !scene.lights.has_shadows() {
+        let Some(sun) = scene.lights.sunlight() else {
             return;
-        }
+        };
         scene.lights.prepare(device.recorder(), projection, view);
         if let Some((_, group)) = scene.lights.group() {
             let mut recorder = device.recorder().borrow_mut();
+            let glows = scene.lights.glows(fog.end);
             let world = (&world.color, world.size);
-            light.draw(&mut recorder, fog, projection, &viewport, group, world);
+            light.draw(
+                &mut recorder,
+                (fog, sun),
+                projection,
+                &viewport,
+                group,
+                &glows,
+                world,
+            );
+        }
+    }
+
+    pub fn darken_corners(&mut self, device: &GraphicsDevice) {
+        if let Some(world) = device.modern_world()
+            && let Some(occlusion) = &world.ambient_occlusion
+        {
+            let mut recorder = device.recorder().borrow_mut();
+            let target = (&world.color, world.size);
+            occlusion.draw(&mut recorder, self.projection, &self.viewport, target);
+        }
+    }
+
+    pub fn spill_sunlight(&mut self, device: &GraphicsDevice) {
+        let (projection, viewport) = (self.projection, self.viewport);
+        let (Some(world), Some(scene)) = (device.modern_world(), &mut self.functions().scene)
+        else {
+            return;
+        };
+        if let Some(sun) = scene.lights.sunlight() {
+            let mut recorder = device.recorder().borrow_mut();
+            let scale = recorder.scale();
+            let frame = world.size.map(|length| length as f32 / scale);
+            let rays = &world.sun_rays;
+            rays.spill(&mut recorder, sun, projection, &viewport, frame);
         }
     }
 
@@ -456,6 +501,27 @@ impl FixedFunctionState {
         };
         self.lighting_dirty |= (surface, reflects) != (self.surface, self.reflects);
         (self.surface, self.reflects) = (surface, reflects);
+    }
+
+    /** How the next draw is soft, if it can be. What multiplies the picture has no strength that could fade out. */
+    fn softness_kind(&self) -> Option<SoftnessKind> {
+        let fades = matches!(
+            self.render.source_blend,
+            BlendFactor::One | BlendFactor::SourceAlpha | BlendFactor::SourceColor
+        );
+        let is_tested = self.render.z_enable
+            && matches!(
+                self.render.z_function,
+                CompareFunction::Less | CompareFunction::LessEqual
+            );
+        if !fades || !is_tested || self.output.pixel_lighting || self.render.z_write_enable {
+            return None;
+        }
+        match self.render.softness {
+            Softness::Hard => None,
+            Softness::Metres(_) => Some(SoftnessKind::Metres),
+            Softness::SpriteShare(_) => Some(SoftnessKind::SpriteShare),
+        }
     }
 
     fn prepare_listed_lights(&mut self, device: &GraphicsDevice) {
@@ -503,6 +569,14 @@ impl FixedFunctionState {
         if self.output.pixel_lighting {
             self.prepare_listed_lights(device);
             self.choose_surface();
+        }
+        self.output.small_effects = device.draws_small_effects();
+        self.output.softness = SoftnessKind::Hard;
+        if let Some(kind) = self.softness_kind()
+            && let Some(depth) = device.world_depth()
+        {
+            self.output.softness = kind;
+            self.functions().world_depth = Some(depth.clone());
         }
         if self.transforms_dirty {
             self.write_transforms();
@@ -649,6 +723,7 @@ impl FixedFunctionState {
                 states.alpha_reference,
                 states.specular_enable,
             ),
+            (states.softness.value().to_bits(), states.source_blend),
         )
     }
 
@@ -792,6 +867,8 @@ impl FixedFunctionState {
         constants.alpha_reference = self.render.alpha_reference;
         constants.specular_enable = if self.render.specular_enable { 1 } else { 0 };
         constants.no_texture = FixedFunctionConstants::NO_TEXTURE;
+        constants.softness = self.render.softness.value();
+        constants.softens_color = u32::from(self.render.source_blend != BlendFactor::SourceAlpha);
         for stage in 0..STAGE_COUNT {
             constants.point_filters[stage] = Self::point_filters(&self.stages[stage]);
         }

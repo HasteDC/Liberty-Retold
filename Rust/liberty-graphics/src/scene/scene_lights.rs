@@ -7,7 +7,9 @@ use liberty_platform::LightType;
 
 use crate::fixed_function::LightConstants;
 use crate::interop::{GpuContext, RecorderRef, next_resource_id};
-use crate::scene::{LightGrid, LightReach, ListedLight, ShadowConstants, SunShadows, Surroundings};
+use crate::scene::{
+    FogGlow, LightGrid, LightReach, ListedLight, ShadowConstants, SunShadows, Surroundings,
+};
 
 /** The buffers a pixel reads: the lights, the cells, the entries of the cells, the curves, what else there is to know
 of the scene, and the light of the sky. */
@@ -71,6 +73,9 @@ pub(crate) struct SceneLights {
 impl SceneLights {
     /** A light that shines farther than this can be a sun. */
     const SUN_RANGE: f32 = 10000.0;
+    /** If it is no closer than this. The lightning of a nebula is a light where the player is, from which no shadow falls
+    anyway. */
+    const SUN_DISTANCE: f32 = 1000.0;
 
     /** Whether the pixel shader of this device can read the buffers. */
     pub fn supported(context: &GpuContext) -> bool {
@@ -237,7 +242,11 @@ impl SceneLights {
             .lights
             .iter()
             .enumerate()
-            .filter(|(_, listed)| !listed.from_effect && listed.light.range > Self::SUN_RANGE)
+            .filter(|(_, listed)| {
+                !listed.from_effect
+                    && listed.light.range > Self::SUN_RANGE
+                    && listed.light.position.length() > Self::SUN_DISTANCE
+            })
             .map(|(index, listed)| {
                 let place = listed.light.position;
                 let was_it = self
@@ -252,6 +261,22 @@ impl SceneLights {
         Some((index, place))
     }
 
+    /** The place of the sun before the camera, and the energy of its light. */
+    pub fn sunlight(&mut self) -> Option<(Vec3, Vec3)> {
+        let (index, place) = self.sun()?;
+        Some((place, self.lights[index].light.diffuse.truncate()))
+    }
+
+    /** What glows in fog that ends at this distance: all lights that shine from somewhere near. */
+    pub fn glows(&self, fog_end: f32) -> Vec<FogGlow> {
+        self.lights
+            .iter()
+            .filter(|listed| listed.light.range <= Self::SUN_RANGE)
+            .filter_map(FogGlow::of)
+            .filter(|glow| glow.is_seen(fog_end))
+            .collect()
+    }
+
     /** How bright a light is for the player. */
     fn brightness(listed: &ListedLight) -> f32 {
         let share = listed.light.position.length() / listed.light.range;
@@ -264,9 +289,13 @@ impl SceneLights {
         listed.light.diffuse.xyz().element_sum() * reaching
     }
 
-    /** Whether there is a sun whose shadows are known. */
-    pub fn has_shadows(&self) -> bool {
-        self.scene.shadows.is_known()
+    /** Has shaders read other maps from now on. */
+    pub fn set_shadow_maps(&mut self, shadows: &SunShadows) {
+        if let Some(maps) = &mut self.maps {
+            maps.shadows = shadows.maps.clone();
+            maps.short_shadows = shadows.short_maps.clone();
+        }
+        self.set_shadows(ShadowConstants::NONE);
     }
 
     pub fn set_shadows(&mut self, shadows: ShadowConstants) {

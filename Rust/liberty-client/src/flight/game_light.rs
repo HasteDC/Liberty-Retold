@@ -20,6 +20,7 @@ use liberty_engine::scene::DestroyedHandler;
 use liberty_engine::scene::EngineInstance;
 use liberty_files::ini::IniReader;
 use liberty_graphics::LightSelection;
+use liberty_graphics::LightSource;
 use liberty_platform::FloatConversion;
 use liberty_platform::LightType;
 use liberty_platform::Log;
@@ -180,11 +181,12 @@ impl GameLightBase {
             })
             .collect();
         GAME_LIGHT_AMBIENT.set(ambient);
+        let lamps = FlashLight::glows(camera)
+            .into_iter()
+            .map(|glow| (LightSource::Lamp, glow));
         ListedLights::give(
             lights.into_iter().map(|light| (light as _, 0)),
-            EffectSystem::glows()
-                .into_iter()
-                .chain(FlashLight::glows(camera)),
+            EffectSystem::glows().into_iter().chain(lamps),
             camera,
         );
     }

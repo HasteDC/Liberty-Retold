@@ -12,6 +12,7 @@ use liberty_engine::cameras::IRenderCamera;
 use liberty_game::common::Csys;
 use liberty_graphics::BlendFactor;
 use liberty_graphics::CompareFunction;
+use liberty_graphics::LightSource;
 use liberty_graphics::textures::TextureLease;
 use liberty_platform::DacomCrc;
 use liberty_rendering::alchemy::{FxGlow, GlowCone};
@@ -165,7 +166,7 @@ impl LightBulb {
         OpenGl::end();
 
         for light in bulbs {
-            GlowLights::remember(Some(light.glow()));
+            GlowLights::remember(LightSource::Lamp, Some(light.glow()));
         }
 
         OpenGl::depth_function(CompareFunction::Less);

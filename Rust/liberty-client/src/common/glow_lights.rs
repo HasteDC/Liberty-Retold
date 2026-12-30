@@ -2,7 +2,7 @@ use crate::common::EngineLightBase;
 use crate::common::ListedLights;
 use glam::{Affine3, Vec3};
 use liberty_engine::cameras::IRenderCamera;
-use liberty_graphics::{Light, ListedLight};
+use liberty_graphics::{Light, LightSource, ListedLight};
 use liberty_platform::LightType;
 use liberty_rendering::alchemy::FxGlow;
 use liberty_rendering::interop::RenderHost;
@@ -13,7 +13,7 @@ thread_local! {
     static REACHES: Vec<f32> = (0..GlowLights::REACHES).map(GlowLights::reach).collect();
     static DISC_FALLOFFS: Vec<Rc<[f32]>> = GlowLights::falloffs(|radii| 1.0 / (1.0 + radii * radii));
     static LINE_FALLOFFS: Vec<Rc<[f32]>> = GlowLights::falloffs(|radii| 1.0 / (1.0 + radii));
-    static ROOM_GLOWS: RefCell<Vec<FxGlow>> = RefCell::default();
+    static ROOM_GLOWS: RefCell<Vec<(LightSource, FxGlow)>> = RefCell::default();
 }
 
 /** The lights that glowing effects cast on what is around them. */
@@ -114,12 +114,13 @@ impl GlowLights {
 
     /** The lights of the glows of a scene that can be seen, for objects of every group. */
     pub fn listed(
-        glows: impl Iterator<Item = FxGlow>,
+        glows: impl Iterator<Item = (LightSource, FxGlow)>,
         camera: &Rc<dyn IRenderCamera>,
     ) -> Vec<ListedLight> {
         let view = View::new(camera);
-        let mut found: Vec<(f32, ListedLight)> =
-            glows.filter_map(|glow| Self::light(&glow, &view)).collect();
+        let mut found: Vec<(f32, ListedLight)> = glows
+            .filter_map(|(source, glow)| Self::light(source, &glow, &view))
+            .collect();
         if found.len() > Self::MOST {
             found.sort_by(|(first, _), (second, _)| second.total_cmp(first));
             found.truncate(Self::MOST);
@@ -128,7 +129,7 @@ impl GlowLights {
     }
 
     /** The light of a glow and how large and bright it looks, or None if nothing would be seen of it. */
-    fn light(glow: &FxGlow, view: &View) -> Option<(f32, ListedLight)> {
+    fn light(source: LightSource, glow: &FxGlow, view: &View) -> Option<(f32, ListedLight)> {
         let brightest = glow.energy.max_element();
         let distance = (glow.nearest(view.eye) - view.eye).length();
         let size = glow.radius / distance.max(glow.radius);
@@ -177,6 +178,7 @@ impl GlowLights {
             light,
             group: ListedLight::EVERY_GROUP,
             from_effect: true,
+            source,
             curve: Some(falloffs.with(|falloffs| falloffs[step].clone())),
             length: glow.line.length(),
         };
@@ -184,13 +186,13 @@ impl GlowLights {
     }
 
     /** Remembers the glow of an effect that is drawn in a room, to light the room when it is drawn next. */
-    pub fn remember(glow: Option<FxGlow>) {
+    pub fn remember(source: LightSource, glow: Option<FxGlow>) {
         if ListedLights::are_used() {
-            ROOM_GLOWS.with_borrow_mut(|glows| glows.extend(glow));
+            ROOM_GLOWS.with_borrow_mut(|glows| glows.extend(glow.map(|glow| (source, glow))));
         }
     }
 
-    pub fn take_remembered() -> Vec<FxGlow> {
+    pub fn take_remembered() -> Vec<(LightSource, FxGlow)> {
         ROOM_GLOWS.take()
     }
 

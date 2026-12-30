@@ -12,7 +12,7 @@ mod tool {
     use liberty_graphics::textures::{TextureLibrary, TextureLibraryRef};
     use liberty_graphics::{
         AntiAliasing, BlendFactor, BuffersInfo, ColorDepth, CompareFunction, CullMode, DrawTrace,
-        FillMode, Light, LightSelection, ListedLight, Material, MaterialColorSource,
+        FillMode, Light, LightSelection, LightSource, ListedLight, Material, MaterialColorSource,
         PipelineTexture, PixelFormat, PixelRectangle, RenderPipeline, RenderPipelineRef, Surface,
         TextureAddress, TextureArgument, TextureCoordinateGeneration, TextureFilter,
         TextureOperation, TextureTransformFlags,
@@ -996,6 +996,7 @@ mod tool {
                                 },
                                 group: (index % 2) as u8,
                                 from_effect: index % 5 == 0,
+                                source: LightSource::default(),
                                 curve: (index % 3 == 0).then(|| falling.clone()),
                                 length: 0.0,
                             }

@@ -1,21 +1,22 @@
 use crate::ClientConfig;
 use crate::ClientMain;
 use crate::PerformanceOptions;
-use crate::PerformanceOptionsCallbackClass;
 use crate::PerformanceOptionsEnumOptionType;
 use crate::bases::BaseSupport;
 use crate::common::DisplayManager;
 use crate::common::FrameTiming;
 use crate::common::InterfaceWidth;
-use crate::common::PerformanceMetrics;
+use crate::common::Mouse;
 use crate::common::ResourceStrings;
 use crate::common::Rgba;
 use crate::common::Sound;
 use crate::common::TextAlignment;
+use crate::flight::SpaceDust;
 use crate::interface::BaseRichTextWindow;
 use crate::interface::ButtonControl;
 use crate::interface::ButtonSpec;
 use crate::interface::ControlNotification;
+use crate::interface::DropDown;
 use crate::interface::FrameSides;
 use crate::interface::IDataViewOwner;
 use crate::interface::IWindowSetup;
@@ -35,7 +36,6 @@ use crate::interface::StaticSpec;
 use crate::interface::TextControl;
 use crate::interface::TextSpec;
 use crate::interface::ToggleButtonControl;
-use crate::interface::UICycle;
 use crate::interface::UIScroll;
 use crate::interface::UserCommand;
 use crate::interface::Window3D;
@@ -56,6 +56,7 @@ use crate::screens::BoundKeys;
 use crate::screens::GeneralDialogs;
 use crate::screens::NeuroNet;
 use crate::screens::NeuroNetPause;
+use crate::screens::OptionChoices;
 use crate::screens::Player;
 use crate::screens::PreferenceKey;
 use crate::screens::PreferenceOption;
@@ -68,7 +69,7 @@ use crate::screens::current;
 use crate::screens::element;
 use crate::screens::same_object;
 use crate::screens::show_node;
-use glam::{Mat3, Vec3};
+use glam::{Mat3, Vec2, Vec3};
 use liberty_files::DataFolder;
 use liberty_files::ini::IniReader;
 use liberty_files::ini::Numbers;
@@ -81,8 +82,6 @@ use liberty_game::common::ParagraphNode;
 use liberty_game::common::RenderDisplayList;
 use liberty_game::common::RenderDisplayListBase;
 use liberty_game::common::StringId;
-use liberty_game::common::Timing;
-use liberty_graphics::{AntiAliasing, Lighting};
 use liberty_platform::FloatConversion;
 use liberty_platform::Keyboard;
 use liberty_platform::Log;
@@ -119,21 +118,6 @@ fn is_listed(ids: StringId) -> bool {
     ids != StringId::None && ids != StringId::Invalid
 }
 
-fn set_option_value(option: &Rc<dyn PerformanceOptionsCallbackClass>, value: f32) {
-    option
-        .performance_options_callback_class_base()
-        .value
-        .set(value);
-    option.update();
-}
-
-fn applied_value(option: &Rc<dyn PerformanceOptionsCallbackClass>) -> f32 {
-    option
-        .performance_options_callback_class_base()
-        .applied
-        .get()
-}
-
 pub struct NeuroNetPreferences {
     pub this: Weak<Self>,
     pub base: WindowControlBase,
@@ -141,14 +125,11 @@ pub struct NeuroNetPreferences {
     pub in_game: Cell<bool>,
     pub apply_options_when_read: Cell<bool>,
     pub chosen_size: Cell<(u32, u32)>,
-    pub chosen_is32_bit: Cell<bool>,
     pub chosen_window_mode: Cell<WindowMode>,
-    pub chosen_anti_aliasing: Cell<AntiAliasing>,
-    pub chosen_lighting: Cell<Lighting>,
     pub interface_options: RefCell<Vec<Rc<PreferenceOption>>>,
     pub audio_options: RefCell<Vec<Rc<PreferenceOption>>>,
     pub video_options: RefCell<Vec<Rc<PreferenceOption>>>,
-    pub option_values_when_shown: RefCell<Vec<f32>>,
+    pub option_values_when_shown: RefCell<Vec<i32>>,
     pub first_shown_option: Cell<i32>,
     pub shown_page: Cell<PreferencesButton>,
     pub pressed_button: Cell<PreferencesButton>,
@@ -174,14 +155,10 @@ pub struct NeuroNetPreferences {
     pub sliding_out: Cell<bool>,
     pub credits_scroll_position: Cell<f64>,
     pub display_size: Cell<(u32, u32)>,
-    pub display_is32_bit: Cell<bool>,
     pub display_window_mode: Cell<WindowMode>,
-    pub display_anti_aliasing: Cell<AntiAliasing>,
-    pub display_lighting: Cell<Lighting>,
     pub mouse_sensitivity: RefCell<Option<Rc<PreferenceOption>>>,
     pub mouse_sensitivity_shown: Cell<i32>,
     pub confirm_seconds_left: Cell<f64>,
-    pub spreading_detail: Cell<bool>,
     pub resolutions: RefCell<Vec<PreferenceResolution>>,
     controls: RefCell<Option<Rc<NeuroNetPreferencesControlSet>>>,
 }
@@ -212,7 +189,8 @@ impl NeuroNetPreferences {
     pub const IDS_OPTION_SOUND_EFFECTS_VOLUME: StringId = StringId(1336);
     pub const IDS_OPTION_MUSIC_VOLUME: StringId = StringId(1337);
     pub const IDS_OPTION_ASTEROIDS: StringId = StringId(1404);
-    pub const IDS_OPTION_NEBULA: StringId = StringId(1405);
+    pub const IDS_OPTION_NEBULA: StringId = StringId(2511);
+    pub const IDS_OPTION_NEBULA_TIP: StringId = StringId(2512);
     pub const IDS_OPTION_APPLY_DISPLAY: StringId = StringId(1406);
     pub const IDS_OPTION_DIFFICULTY: StringId = StringId(1407);
     pub const IDS_OPTION_VOICE_VOLUME: StringId = StringId(1409);
@@ -226,6 +204,40 @@ impl NeuroNetPreferences {
     pub const IDS_OPTION_LIGHTING: StringId = StringId(2490);
     pub const IDS_OPTION_LIGHTING_TIP: StringId = StringId(2491);
     pub const IDS_LIGHTING: [StringId; 2] = [StringId(2492), StringId(2493)];
+    pub const IDS_OPTION_SHADOWS: StringId = StringId(2481);
+    pub const IDS_OPTION_SHADOWS_TIP: StringId = StringId(2482);
+    pub const IDS_OFF: StringId = StringId(2466);
+    pub const IDS_LOW: StringId = StringId(2483);
+    pub const IDS_MEDIUM: StringId = StringId(2484);
+    pub const IDS_HIGH: StringId = StringId(2485);
+    pub const IDS_CUSTOM: StringId = StringId(2488);
+    pub const IDS_ULTRA: StringId = StringId(2489);
+    pub const IDS_OPTION_EFFECTS: StringId = StringId(2531);
+    pub const IDS_OPTION_EFFECTS_TIP: StringId = StringId(2532);
+    pub const IDS_OPTION_QUALITY: StringId = StringId(2486);
+    pub const IDS_OPTION_QUALITY_TIP: StringId = StringId(2487);
+    pub const IDS_OPTION_SHADOW_DISTANCE: StringId = StringId(2498);
+    pub const IDS_OPTION_SHADOW_DISTANCE_TIP: StringId = StringId(2499);
+    pub const IDS_OPTION_ASTEROID_SHADOWS: StringId = StringId(2505);
+    pub const IDS_OPTION_ASTEROID_SHADOWS_TIP: StringId = StringId(2506);
+    pub const IDS_OPTION_VOLUMETRIC_LIGHTING: StringId = StringId(2507);
+    pub const IDS_OPTION_VOLUMETRIC_LIGHTING_TIP: StringId = StringId(2508);
+    pub const IDS_OPTION_BLOOM: StringId = StringId(2509);
+    pub const IDS_OPTION_BLOOM_TIP: StringId = StringId(2510);
+    pub const IDS_OPTION_V_SYNC: StringId = StringId(2515);
+    pub const IDS_OPTION_V_SYNC_TIP: StringId = StringId(2516);
+    pub const IDS_OPTION_FRAME_RATE_LIMIT: StringId = StringId(2517);
+    pub const IDS_OPTION_FRAME_RATE_LIMIT_TIP: StringId = StringId(2518);
+    pub const IDS_PICTURE: StringId = StringId(2527);
+    pub const IDS_LIGHT_AND_SHADOW: StringId = StringId(2528);
+    pub const IDS_SPACE: StringId = StringId(2529);
+    pub const IDS_SYSTEM: StringId = StringId(2530);
+    pub const IDS_OPTION_HUD_ANIMATION: StringId = StringId(1630);
+    pub const IDS_OPTION_COMM_WINDOW: StringId = StringId(1585);
+    pub const IDS_OPTION_SUN_RAYS: StringId = StringId(2494);
+    pub const IDS_OPTION_SUN_RAYS_TIP: StringId = StringId(2495);
+    pub const IDS_OPTION_AMBIENT_OCCLUSION: StringId = StringId(2496);
+    pub const IDS_OPTION_AMBIENT_OCCLUSION_TIP: StringId = StringId(2497);
     pub const IDS_OPTION_INTERFACE_WIDTH: StringId = StringId(2472);
     pub const IDS_OPTION_INTERFACE_WIDTH_TIP: StringId = StringId(2473);
     pub const IDS_OPTION_CONFINE_TARGET_MARKERS: StringId = StringId(2479);
@@ -248,31 +260,23 @@ impl NeuroNetPreferences {
     pub const IDS_OPTION_SUN_EFFECT: StringId = StringId(1482);
     pub const IDS_OPTION_ENVIRONMENT_MAPS: StringId = StringId(1623);
     pub const IDS_OPTION_DITHER: StringId = StringId(1663);
-    pub const IDS_OPTION_GRAPHICS_DETAIL: StringId = StringId(1895);
     pub const OPTIONS_FILE: &str = "interface/optlist.ini";
     pub const KEYS_FILE: &str = "interface/keylist.ini";
     pub const PERF_OPTIONS_FILE: &str = "PerfOptions.ini";
     pub const OPTION_ROW_COUNT: i32 = 14;
     const REMOVED_OPTIONS: [StringId; 3] = [StringId(1671), StringId(1914), StringId(1915)];
-    const CHOICE_OPTIONS: [StringId; 5] = [
-        Self::IDS_OPTION_RESOLUTION,
-        Self::IDS_OPTION_WINDOW_MODE,
-        Self::IDS_OPTION_ANTI_ALIASING,
-        Self::IDS_OPTION_LIGHTING,
-        Self::IDS_OPTION_PERFORMANCE_METRICS,
-    ];
     pub const SCROLLED_ROW_SHIFT: f32 = -0.025;
     pub const KEY_ROW_COUNT: i32 = 12;
     pub const IDS_OPTIONS: StringId = StringId(1272);
     pub const IDS_GENERAL: StringId = StringId(1326);
     pub const IDS_CONTROLS: StringId = StringId(1327);
-    pub const IDS_PERFORMANCE: StringId = StringId(1506);
+    pub const IDS_GRAPHICS: StringId = StringId(2503);
     pub const IDS_AUDIO: StringId = StringId(1507);
     pub const IDS_CREDITS: StringId = StringId(1330);
     pub const IDS_MAIN_MENU: StringId = StringId(1331);
     pub const IDS_CONTROL_OPTIONS: StringId = StringId(1681);
     pub const IDS_GENERAL_OPTIONS: StringId = StringId(1678);
-    pub const IDS_PERFORMANCE_OPTIONS: StringId = StringId(1677);
+    pub const IDS_GRAPHICS_OPTIONS: StringId = StringId(2504);
     pub const IDS_AUDIO_OPTIONS: StringId = StringId(1679);
     pub const IDS_ENABLED: StringId = StringId(1631);
     pub const IDS_DISABLED: StringId = StringId(1658);
@@ -307,10 +311,7 @@ impl NeuroNetPreferences {
             in_game: Cell::new(false),
             apply_options_when_read: Cell::new(false),
             chosen_size: Cell::new((0, 0)),
-            chosen_is32_bit: Cell::new(false),
             chosen_window_mode: Cell::new(WindowMode::default()),
-            chosen_anti_aliasing: Cell::new(AntiAliasing::default()),
-            chosen_lighting: Cell::new(Lighting::default()),
             interface_options: RefCell::new(Vec::new()),
             audio_options: RefCell::new(Vec::new()),
             video_options: RefCell::new(Vec::new()),
@@ -340,14 +341,10 @@ impl NeuroNetPreferences {
             sliding_out: Cell::new(false),
             credits_scroll_position: Cell::new(0.0),
             display_size: Cell::new((0, 0)),
-            display_is32_bit: Cell::new(false),
             display_window_mode: Cell::new(WindowMode::default()),
-            display_anti_aliasing: Cell::new(AntiAliasing::default()),
-            display_lighting: Cell::new(Lighting::default()),
             mouse_sensitivity: RefCell::new(None),
             mouse_sensitivity_shown: Cell::new(0),
             confirm_seconds_left: Cell::new(0.0),
-            spreading_detail: Cell::new(false),
             resolutions: RefCell::new(Vec::new()),
             controls: RefCell::new(None),
         })
@@ -385,14 +382,13 @@ impl NeuroNetPreferences {
         false
     }
     fn show_option_page(&self, title: StringId) {
+        self.find_resolutions();
+        self.take_display();
         self.scroll_options(0);
         self.read_row_values();
         self.set_changed(false);
         let controls = self.controls();
         Self::show_page_frame(&controls, true);
-        if self.shown_page.get() == PreferencesButton::Video {
-            controls.option_static_bar.show();
-        }
         Self::set_text_resource(&controls.screen_title, title);
         self.hide_rows(false);
     }
@@ -479,54 +475,15 @@ impl NeuroNetPreferences {
         }
     }
     fn set_page_defaults(&self) {
-        for option in self.page_options().unwrap_or_default() {
-            if option.name_only.get() || option.default_percent.get() == -1 {
-                continue;
-            }
-            if option.is_slider.get() {
-                self.set_slider_option(option.ids.get(), option.default_percent.get(), -1);
-            } else {
-                self.set_check_option(option.ids.get(), option.default_percent.get(), -1);
-            }
+        for option in self.all_page_options() {
+            self.set_to_default(&option);
         }
-        let detail = PerformanceOptions::require_callback("default_graphics");
-        self.set_slider_option(
-            Self::IDS_OPTION_GRAPHICS_DETAIL,
-            FloatConversion::float_to_int(applied_value(&detail) * 100.0),
-            -1,
-        );
-        self.layout_rows(StringId::Invalid);
         if self.shown_page.get() == PreferencesButton::Interface {
-            let size = DisplayManager::native_size();
-            self.chosen_size.set(size);
-            let row = Self::find_interface_row(&self.rc(), Self::IDS_OPTION_RESOLUTION);
-            if row >= 0 {
-                self.set_slider_option(
-                    Self::IDS_OPTION_RESOLUTION,
-                    self.resolution_position(size, true).unwrap_or(0),
-                    row,
-                );
-            }
-            let row = Self::find_interface_row(&self.rc(), Self::IDS_OPTION_WINDOW_MODE);
-            self.set_slider_option(
-                Self::IDS_OPTION_WINDOW_MODE,
-                Self::window_mode_position(WindowMode::default()),
-                row,
-            );
-            let row = Self::find_interface_row(&self.rc(), Self::IDS_OPTION_ANTI_ALIASING);
-            self.set_slider_option(
-                Self::IDS_OPTION_ANTI_ALIASING,
-                Self::anti_aliasing_position(AntiAliasing::default()),
-                row,
-            );
-            let row = Self::find_interface_row(&self.rc(), Self::IDS_OPTION_LIGHTING);
-            self.set_slider_option(
-                Self::IDS_OPTION_LIGHTING,
-                Self::lighting_position(Lighting::default()),
-                row,
-            );
+            self.chosen_size.set(DisplayManager::native_size());
+            self.chosen_window_mode.set(WindowMode::default());
         }
-        self.update_changed(StringId::Invalid, -1.0);
+        self.scroll_options(self.first_shown_option.get());
+        self.update_changed();
     }
     fn click_option_page(&self, sender: Option<&Rc<dyn WindowControl>>) {
         let controls = self.controls();
@@ -614,107 +571,41 @@ impl NeuroNetPreferences {
         }
         false
     }
+    /** What is in use now is chosen until something else is. */
+    fn take_display(&self) {
+        let display = ClientConfig::current().display.clone();
+        self.display_size
+            .set((display.width.get(), display.height.get()));
+        self.display_window_mode.set(display.window_mode.get());
+        self.revert_display();
+    }
     fn keep_display(&self) {
         self.display_size.set(self.chosen_size.get());
-        self.display_is32_bit.set(self.chosen_is32_bit.get());
         self.display_window_mode.set(self.chosen_window_mode.get());
-        self.display_anti_aliasing
-            .set(self.chosen_anti_aliasing.get());
-        self.display_lighting.set(self.chosen_lighting.get());
     }
     fn revert_display(&self) {
         self.chosen_size.set(self.display_size.get());
-        self.chosen_is32_bit.set(self.display_is32_bit.get());
         self.chosen_window_mode.set(self.display_window_mode.get());
-        self.chosen_anti_aliasing
-            .set(self.display_anti_aliasing.get());
-        self.chosen_lighting.set(self.display_lighting.get());
     }
     fn display_unchanged(&self) -> bool {
         self.chosen_size.get() == self.display_size.get()
-            && self.chosen_is32_bit.get() == self.display_is32_bit.get()
             && self.chosen_window_mode.get() == self.display_window_mode.get()
-            && self.chosen_anti_aliasing.get() == self.display_anti_aliasing.get()
-            && self.chosen_lighting.get() == self.display_lighting.get()
-    }
-    fn window_mode_position(mode: WindowMode) -> i32 {
-        WindowMode::OFFERED
-            .iter()
-            .position(|&offered| offered == mode.offered())
-            .unwrap_or(0) as i32
-    }
-    fn window_mode_name(mode: WindowMode) -> String {
-        ResourceStrings::load(Self::IDS_WINDOW_MODES[mode as usize], 64)
-    }
-    fn offered_anti_aliasing() -> Vec<AntiAliasing> {
-        let pipeline = RenderHost::pipeline();
-        let pipeline = pipeline.borrow();
-        AntiAliasing::ALL
-            .into_iter()
-            .filter(|&anti_aliasing| pipeline.supports_anti_aliasing(anti_aliasing))
-            .collect()
-    }
-    fn anti_aliasing_position(anti_aliasing: AntiAliasing) -> i32 {
-        Self::offered_anti_aliasing()
-            .iter()
-            .position(|&offered| offered == anti_aliasing)
-            .unwrap_or(0) as i32
-    }
-    fn anti_aliasing_name(anti_aliasing: AntiAliasing) -> String {
-        ResourceStrings::load(Self::IDS_ANTI_ALIASING[anti_aliasing as usize], 64)
-    }
-    fn offered_lighting() -> Vec<Lighting> {
-        let pipeline = RenderHost::pipeline();
-        let pipeline = pipeline.borrow();
-        Lighting::ALL
-            .into_iter()
-            .filter(|&lighting| pipeline.supports_lighting(lighting))
-            .collect()
-    }
-    fn lighting_position(lighting: Lighting) -> i32 {
-        Self::offered_lighting()
-            .iter()
-            .position(|&offered| offered == lighting)
-            .unwrap_or(0) as i32
-    }
-    fn lighting_name(lighting: Lighting) -> String {
-        ResourceStrings::load(Self::IDS_LIGHTING[lighting as usize], 64)
-    }
-    fn performance_metrics_name(metrics: PerformanceMetrics) -> String {
-        ResourceStrings::load(Self::IDS_PERFORMANCE_METRICS[metrics.index()], 64)
     }
     fn apply_chosen_display(&self) -> bool {
         let display = ClientConfig::current().display.clone();
         self.display_size
             .set((display.width.get(), display.height.get()));
-        self.display_is32_bit.set(display.color_bpp.get() == 32);
         self.display_window_mode.set(display.window_mode.get());
-        self.display_anti_aliasing.set(display.anti_aliasing.get());
-        self.display_lighting.set(display.lighting.get());
-        self.set_resolution(
-            self.chosen_size.get(),
-            self.chosen_is32_bit.get(),
-            self.chosen_window_mode.get(),
-            self.chosen_anti_aliasing.get(),
-            self.chosen_lighting.get(),
-        )
+        self.set_resolution(self.chosen_size.get(), self.chosen_window_mode.get())
     }
     fn apply_shown_display(&self) -> bool {
-        self.set_resolution(
-            self.display_size.get(),
-            self.display_is32_bit.get(),
-            self.display_window_mode.get(),
-            self.display_anti_aliasing.get(),
-            self.display_lighting.get(),
-        )
+        self.set_resolution(self.display_size.get(), self.display_window_mode.get())
     }
-    fn resolution_position(&self, size: (u32, u32), is32_bit: bool) -> Option<i32> {
-        let bits_per_pixel = if is32_bit { 32 } else { 16 };
-        let found = self.resolutions.borrow().iter().position(|resolution| {
-            (resolution.width, resolution.height) == size
-                && resolution.bits_per_pixel == bits_per_pixel
-        });
-        found.map(|position| position as i32)
+    pub fn resolution_position(&self, size: (u32, u32)) -> Option<usize> {
+        self.resolutions
+            .borrow()
+            .iter()
+            .position(|resolution| (resolution.width, resolution.height) == size)
     }
     fn answer_display(&self, sender: Option<&Rc<dyn WindowControl>>) -> bool {
         let controls = self.controls();
@@ -729,7 +620,7 @@ impl NeuroNetPreferences {
             return false;
         }
         self.layout_rows(Self::IDS_OPTION_RESOLUTION);
-        self.update_changed(StringId::Invalid, -1.0);
+        self.update_changed();
         true
     }
     fn replaced_key(&self) -> Rc<KeyBinding> {
@@ -816,8 +707,7 @@ impl NeuroNetPreferences {
                 || sent_by(sender, &controls.option_small_texts[row])
                 || sent_by(sender, &controls.option_small_buttons[row])
                 || sent_by(sender, &controls.option_small_button_texts[row])
-                || sent_by(sender, &controls.option_choices[row].cycle)
-                || sent_by(sender, &controls.option_choices[row].text);
+                || sent_by(sender, &controls.option_choices[row]);
             if from_row {
                 self.show_row_tip(row_index);
             }
@@ -871,7 +761,7 @@ impl NeuroNetPreferences {
                     .zip(&controls.option_choices)
                     .enumerate()
                 {
-                    if sent_by(sender, scroll) || sent_by(sender, &choice.cycle) {
+                    if sent_by(sender, scroll) || sent_by(sender, choice) {
                         self.set_slider_option(
                             Self::get_page_option(&self.rc(), row_index as i32)
                                 .ids
@@ -913,6 +803,7 @@ impl NeuroNetPreferences {
                     controls.option_scrolls[row].hide();
                     controls.option_small_buttons[row].hide();
                     controls.option_small_button_texts[row].hide();
+                    controls.option_choices[row].hide();
                 }
                 controls.option_texts[row].set_clickable(!hide);
             }
@@ -1061,9 +952,7 @@ impl NeuroNetPreferences {
         controls.keymap_primary_heading.show();
         controls.keymap_secondary_heading.show();
         let sensitivity = FloatConversion::float_to_int(
-            applied_value(&PerformanceOptions::require_callback_ids_name(
-                Self::IDS_OPTION_MOUSE_SENSITIVITY,
-            )) * 100.0,
+            PerformanceOptions::value(Self::IDS_OPTION_MOUSE_SENSITIVITY) * 100.0,
         );
         self.mouse_sensitivity_shown.set(sensitivity);
         controls
@@ -1079,12 +968,11 @@ impl NeuroNetPreferences {
     pub fn show_interface_page(&self) {
         if self.choose_page(PreferencesButton::Interface) {
             self.show_option_page(Self::IDS_GENERAL_OPTIONS);
-            self.find_resolutions();
         }
     }
     pub fn show_video_page(&self) {
         if self.choose_page(PreferencesButton::Video) {
-            self.show_option_page(Self::IDS_PERFORMANCE_OPTIONS);
+            self.show_option_page(Self::IDS_GRAPHICS_OPTIONS);
         }
     }
     pub fn show_audio_page(&self) {
@@ -1151,7 +1039,6 @@ impl NeuroNetPreferences {
             return;
         }
         self.hide_option_page(PreferencesButton::Video);
-        self.controls().option_static_bar.hide();
     }
     pub fn hide_audio_page(&self) {
         if self.page_change_pending() {
@@ -1418,16 +1305,16 @@ impl NeuroNetPreferences {
         self.add_master_volume(apply);
         self.take_mouse_sensitivity();
         self.add_window_mode();
-        self.add_anti_aliasing();
-        self.add_lighting();
         self.add_interface_bounds();
-        self.move_difficulty();
-        for (_, options) in pages {
-            let mut options = options.borrow_mut();
-            while options.len() <= Self::OPTION_ROW_COUNT as usize {
-                options.push(PreferenceOption::new());
-            }
-        }
+        let [difficulty, dust, hud_animation, comm_window] = [
+            Self::IDS_OPTION_DIFFICULTY,
+            SpaceDust::DUST_NAME_TEXT_ID,
+            Self::IDS_OPTION_HUD_ANIMATION,
+            Self::IDS_OPTION_COMM_WINDOW,
+        ]
+        .map(|ids| self.take_video_option(ids));
+        *self.video_options.borrow_mut() = Self::graphics_options(dust);
+        let moved = [hud_animation, comm_window, difficulty];
         let run_in_background = PreferenceOption::new();
         run_in_background
             .ids
@@ -1445,11 +1332,12 @@ impl NeuroNetPreferences {
                 .value
                 .set(run_in_background.default_percent.get() as f32 * 0.01);
         }
-        let row = Self::OPTION_ROW_COUNT as usize;
-        self.video_options.borrow_mut().splice(
-            row..row,
-            [run_in_background, Self::performance_metrics_option()],
-        );
+        let mut interface_options = self.interface_options.borrow_mut();
+        interface_options.extend(moved.into_iter().flatten().chain([run_in_background]));
+        // The options that were taken out leave their gaps.
+        let is_gap = |option: &mut Rc<PreferenceOption>| option.ids.get() == StringId::Invalid;
+        interface_options.dedup_by(|option, previous| is_gap(option) && is_gap(previous));
+        drop(interface_options);
         if !opened {
             return false;
         }
@@ -1500,41 +1388,6 @@ impl NeuroNetPreferences {
             None => options.push(window_mode),
         }
     }
-    fn add_anti_aliasing(&self) {
-        let anti_aliasing = PreferenceOption::new();
-        anti_aliasing.ids.set(Self::IDS_OPTION_ANTI_ALIASING);
-        anti_aliasing
-            .tool_tip_ids
-            .set(Self::IDS_OPTION_ANTI_ALIASING_TIP);
-        anti_aliasing.is_slider.set(true);
-        let mut options = self.interface_options.borrow_mut();
-        let display = [Self::IDS_OPTION_RESOLUTION, Self::IDS_OPTION_WINDOW_MODE];
-        let row = options
-            .iter()
-            .position(|option| display.contains(&option.ids.get()))
-            .map_or(options.len(), |row| row + 1);
-        options.insert(row, anti_aliasing);
-        if options.len() > Self::OPTION_ROW_COUNT as usize
-            && let Some(gap) = options
-                .iter()
-                .skip(row)
-                .position(|option| option.ids.get() == StringId::Invalid)
-        {
-            options.remove(row + gap);
-        }
-    }
-    fn add_lighting(&self) {
-        let lighting = PreferenceOption::new();
-        lighting.ids.set(Self::IDS_OPTION_LIGHTING);
-        lighting.tool_tip_ids.set(Self::IDS_OPTION_LIGHTING_TIP);
-        lighting.is_slider.set(true);
-        let mut options = self.interface_options.borrow_mut();
-        let row = options
-            .iter()
-            .position(|option| option.ids.get() == Self::IDS_OPTION_ANTI_ALIASING)
-            .map_or(options.len(), |row| row + 1);
-        options.insert(row, lighting);
-    }
     fn add_interface_bounds(&self) {
         let width = PreferenceOption::new();
         width.ids.set(Self::IDS_OPTION_INTERFACE_WIDTH);
@@ -1550,38 +1403,17 @@ impl NeuroNetPreferences {
             .set(Self::IDS_OPTION_CONFINE_TARGET_MARKERS_TIP);
         confine.default_percent.set(0);
         let mut options = self.interface_options.borrow_mut();
-        let display = [
-            Self::IDS_OPTION_RESOLUTION,
-            Self::IDS_OPTION_WINDOW_MODE,
-            Self::IDS_OPTION_ANTI_ALIASING,
-            Self::IDS_OPTION_LIGHTING,
-        ];
+        let display = [Self::IDS_OPTION_RESOLUTION, Self::IDS_OPTION_WINDOW_MODE];
         let row = options
             .iter()
             .rposition(|option| display.contains(&option.ids.get()))
             .map_or(options.len(), |row| row + 1);
         options.splice(row..row, [width, confine]);
     }
-    fn move_difficulty(&self) {
+    fn take_video_option(&self, ids: StringId) -> Option<Rc<PreferenceOption>> {
         let mut options = self.video_options.borrow_mut();
-        if let Some(row) = options
-            .iter()
-            .position(|option| option.ids.get() == Self::IDS_OPTION_DIFFICULTY)
-        {
-            self.interface_options
-                .borrow_mut()
-                .push(options.remove(row));
-        }
-    }
-    fn performance_metrics_option() -> Rc<PreferenceOption> {
-        let metrics = PreferenceOption::new();
-        metrics.ids.set(Self::IDS_OPTION_PERFORMANCE_METRICS);
-        metrics
-            .tool_tip_ids
-            .set(Self::IDS_OPTION_PERFORMANCE_METRICS_TIP);
-        metrics.default_percent.set(0);
-        metrics.is_slider.set(true);
-        metrics
+        let row = options.iter().position(|option| option.ids.get() == ids)?;
+        Some(options.remove(row))
     }
     fn add_master_volume(&self, apply: bool) {
         let master = PreferenceOption::new();
@@ -1613,45 +1445,38 @@ impl NeuroNetPreferences {
             }
         }
     }
-    pub fn set_options_to_defaults(&self, detail_percent: i32) {
+    pub fn set_options_to_defaults(&self) {
         for options in [
             &self.interface_options,
             &self.audio_options,
             &self.video_options,
         ] {
             for option in current(options) {
-                if option.default_percent.get() == -1 {
-                    continue;
-                }
-                if option.is_slider.get() {
-                    self.set_slider_option(option.ids.get(), option.default_percent.get(), -1);
-                } else {
-                    self.set_check_option(option.ids.get(), option.default_percent.get(), -1);
-                }
+                self.set_to_default(&option);
             }
         }
         if let Some(option) = current(&self.mouse_sensitivity) {
             self.set_slider_option(option.ids.get(), option.default_percent.get(), -1);
         }
-        self.set_slider_option(Self::IDS_OPTION_GRAPHICS_DETAIL, detail_percent, -1);
-        set_option_value(
-            &PerformanceOptions::require_callback("advanced_graphics"),
-            0.0,
-        );
     }
-    pub fn page_options(&self) -> Option<Vec<Rc<PreferenceOption>>> {
+    /** All options of the page, shown or not. */
+    fn all_page_options(&self) -> Vec<Rc<PreferenceOption>> {
         match self.shown_page.get() {
-            PreferencesButton::Interface => Some(current(&self.interface_options)),
-            PreferencesButton::Video => Some(current(&self.video_options)),
-            PreferencesButton::Audio => Some(current(&self.audio_options)),
-            _ => None,
+            PreferencesButton::Interface => current(&self.interface_options),
+            PreferencesButton::Video => current(&self.video_options),
+            PreferencesButton::Audio => current(&self.audio_options),
+            _ => Vec::new(),
         }
     }
-    pub fn offered_option_count(&self) -> i32 {
-        let Some(options) = self.page_options() else {
-            return 0;
-        };
+    pub fn page_options(&self) -> Vec<Rc<PreferenceOption>> {
+        let mut options = self.all_page_options();
+        if Self::is_classic() {
+            options.retain(|option| !option.modern_only.get());
+        }
         options
+    }
+    pub fn offered_option_count(&self) -> i32 {
+        self.page_options()
             .iter()
             .rposition(|option| is_listed(option.ids.get()))
             .map_or(0, |last| last as i32 + 1)
@@ -1669,96 +1494,31 @@ impl NeuroNetPreferences {
             .options_scroll
             .set_scroll_position(self.first_shown_option.get());
         set_shown(&controls.options_scroll, last_first_option > 0);
-        if self.shown_page.get() == PreferencesButton::Video {
-            set_shown(
-                &controls.option_static_bar,
-                self.first_shown_option.get() <= 0,
-            );
-        }
         self.layout_rows(StringId::Invalid);
     }
     pub fn read_row_values(&self) {
         if self.apply_options_when_read.get() {
             return;
         }
-        let controls = self.controls();
-        let count = self.offered_option_count();
-        let mut values = vec![-1.0; count as usize];
-        for option_index in 0..count {
-            let row_index = option_index - self.first_shown_option.get();
-            let option = Self::get_page_option(&self.rc(), row_index);
-            values[option_index as usize] = if option.name_only.get() {
-                -1.0
-            } else if !(0..Self::OPTION_ROW_COUNT).contains(&row_index) {
-                Self::get_option_row_value(&option)
-            } else if option.is_slider.get() {
-                controls
-                    .row_scroll(row_index as usize, option.ids.get())
-                    .get_scroll_position() as u32 as f32
-            } else if controls.option_toggles[row_index as usize].state.get() {
-                1.0
-            } else {
-                0.0
-            };
-        }
-        *self.option_values_when_shown.borrow_mut() = values;
+        *self.option_values_when_shown.borrow_mut() = self
+            .all_page_options()
+            .iter()
+            .map(|option| self.get_option_value(option))
+            .collect();
         Self::stop_test_sounds();
     }
     pub fn restore_row_values(&self) {
         if self.apply_options_when_read.get() {
             return;
         }
-        let controls = self.controls();
-        let count = self.option_values_when_shown.borrow().len() as i32;
-        for option_index in 0..count {
-            let row_index = option_index - self.first_shown_option.get();
-            let option = Self::get_page_option(&self.rc(), row_index);
-            let ids = option.ids.get();
-            let shown_value = element(&self.option_values_when_shown, option_index);
-            if option.name_only.get() {
-                continue;
-            }
-            if !(0..Self::OPTION_ROW_COUNT).contains(&row_index) {
-                if ids != Self::IDS_OPTION_RESOLUTION
-                    && Self::get_option_row_value(&option) != shown_value
-                {
-                    if option.is_slider.get() {
-                        self.set_slider_option(ids, FloatConversion::float_to_int(shown_value), -1);
-                    } else {
-                        self.set_check_option(ids, FloatConversion::float_to_int(shown_value), -1);
-                    }
-                }
-                continue;
-            }
-            let row = row_index as usize;
-            if option.is_slider.get() {
-                if ids == Self::IDS_OPTION_RESOLUTION {
-                    if (self.display_size.get() != self.chosen_size.get()
-                        || self.display_is32_bit.get() != self.chosen_is32_bit.get())
-                        && let Some(position) = self.resolution_position(
-                            self.display_size.get(),
-                            self.display_is32_bit.get(),
-                        )
-                    {
-                        self.set_slider_option(Self::IDS_OPTION_RESOLUTION, position, row_index);
-                    }
-                } else if controls.row_scroll(row, ids).get_scroll_position() as u32 as f32
-                    != shown_value
-                {
-                    let value = FloatConversion::float_to_int(shown_value);
-                    controls.row_scroll(row, ids).set_scroll_position(value);
-                    self.set_slider_option(ids, value, row_index);
-                }
-            } else if controls.option_toggle_texts[row]
-                .window3_d_base()
-                .visible
-                .get()
-            {
-                let enabled = shown_value >= 0.999;
-                controls.option_toggles[row].state.set(enabled);
-                self.set_check_option(ids, if enabled { 0 } else { 1 }, row_index);
+        let values = self.option_values_when_shown.borrow().clone();
+        for (option, value) in self.all_page_options().iter().zip(values) {
+            if self.get_option_value(option) != value {
+                self.set_option(option, value);
             }
         }
+        self.revert_display();
+        self.scroll_options(self.first_shown_option.get());
         Self::stop_test_sounds();
     }
     pub fn layout_rows(&self, ids: StringId) {
@@ -1768,12 +1528,6 @@ impl NeuroNetPreferences {
         } else {
             0.0
         };
-        if !applying {
-            let controls = self.controls();
-            controls.option_scrolls[0].set_size(0.24, 0.014);
-            controls.option_texts[0].set_font_nickname(Some("SubHeader"));
-            controls.option_texts[0].set_width(0.215);
-        }
         for row_index in 0..Self::OPTION_ROW_COUNT {
             let row = row_index as usize;
             if !applying {
@@ -1784,13 +1538,6 @@ impl NeuroNetPreferences {
             }
             let option = Self::get_page_option(&self.rc(), row_index);
             let option_ids = option.ids.get();
-            let disabled = match option_ids {
-                Self::IDS_OPTION_ENVIRONMENT_MAPS => {
-                    !RenderHost::pipeline().borrow().abilities().cube_maps()
-                }
-                Self::IDS_OPTION_DITHER => ClientConfig::current().display.color_bpp.get() == 32,
-                _ => false,
-            };
             if ids != StringId::Invalid && ids != option_ids {
                 continue;
             }
@@ -1812,16 +1559,12 @@ impl NeuroNetPreferences {
                 controls.option_title_texts[row].show();
                 continue;
             }
-            if disabled {
-                text.hide();
-                continue;
-            }
             self.gray_option_row(row_index);
             text.show();
             Self::set_text_resource(text, option_ids);
             let callback = PerformanceOptions::find_callback_ids_name(option_ids);
             if let Some(callback) = &callback {
-                let applied = applied_value(callback);
+                let applied = callback.applied();
                 if option.is_slider.get() {
                     scroll.set_scroll_position(FloatConversion::float_to_int(applied * 100.0));
                     scroll.show();
@@ -1829,14 +1572,18 @@ impl NeuroNetPreferences {
                     controls.show_toggle(row, applied > 0.999);
                 }
             }
+            if let Some(choices) = self.choices_of(option_ids) {
+                scroll.hide();
+                controls.show_choices(row, choices);
+                continue;
+            }
             match option_ids {
                 Self::IDS_OPTION_GAMMA => {
                     if let Some(callback) = &callback {
-                        small_text.replace_text(Some(&format!("{:.2}", applied_value(callback))));
+                        small_text.replace_text(Some(&format!("{:.2}", callback.applied())));
                         small_text.show();
                     }
                 }
-                Self::IDS_OPTION_RESOLUTION => self.layout_resolution_row(&controls, row),
                 Self::IDS_OPTION_APPLY_DISPLAY => {
                     let button = &controls.option_small_buttons[row];
                     let button_text = &controls.option_small_button_texts[row];
@@ -1855,45 +1602,8 @@ impl NeuroNetPreferences {
                     button.wire_static_control_base().has_color.set(unchanged);
                     set_enabled(button, !unchanged);
                 }
-                Self::IDS_OPTION_WINDOW_MODE => {
-                    let mode = self.chosen_window_mode.get();
-                    controls.show_choice(
-                        row,
-                        WindowMode::OFFERED.len(),
-                        Self::window_mode_position(mode),
-                        &Self::window_mode_name(mode),
-                    );
-                }
-                Self::IDS_OPTION_ANTI_ALIASING => {
-                    let anti_aliasing = self.chosen_anti_aliasing.get();
-                    controls.show_choice(
-                        row,
-                        Self::offered_anti_aliasing().len(),
-                        Self::anti_aliasing_position(anti_aliasing),
-                        &Self::anti_aliasing_name(anti_aliasing),
-                    );
-                }
-                Self::IDS_OPTION_LIGHTING => {
-                    let lighting = self.chosen_lighting.get();
-                    controls.show_choice(
-                        row,
-                        Self::offered_lighting().len(),
-                        Self::lighting_position(lighting),
-                        &Self::lighting_name(lighting),
-                    );
-                }
-                Self::IDS_OPTION_PERFORMANCE_METRICS => {
-                    let metrics = PerformanceMetrics::current();
-                    controls.show_choice(
-                        row,
-                        PerformanceMetrics::ALL.len(),
-                        metrics.index() as i32,
-                        &Self::performance_metrics_name(metrics),
-                    );
-                }
                 Self::IDS_OPTION_DIFFICULTY => {
-                    let scale =
-                        applied_value(&PerformanceOptions::require_callback_ids_name(option_ids));
+                    let scale = PerformanceOptions::value(option_ids);
                     scroll.set_scroll_range(0, 3);
                     scroll.set_scroll_position(FloatConversion::float_to_int(scale * 2.0));
                     scroll.show();
@@ -1901,19 +1611,6 @@ impl NeuroNetPreferences {
                         FloatConversion::float_to_int(scale * 2.0),
                     )));
                     small_text.show();
-                }
-                Self::IDS_OPTION_GRAPHICS_DETAIL => {
-                    scroll.set_size(0.353 + shift, 0.018);
-                    scroll.move_to(Vec3::new(-0.11, 0.0, 0.0));
-                    if !self.spreading_detail.get() {
-                        let applied = applied_value(&PerformanceOptions::require_callback(
-                            "general_graphics",
-                        ));
-                        scroll.set_scroll_position(FloatConversion::float_to_int(applied * 100.0));
-                    }
-                    scroll.show();
-                    text.set_width(0.185);
-                    text.set_font_nickname(Some("PageHeader"));
                 }
                 _ => {
                     if callback.is_none() {
@@ -1926,29 +1623,28 @@ impl NeuroNetPreferences {
         }
     }
     pub fn set_slider_option(&self, ids: StringId, value: i32, row: i32) {
-        if ids == Self::IDS_OPTION_ENVIRONMENT_MAPS
-            && !RenderHost::pipeline().borrow().abilities().cube_maps()
+        if let Ok(position) = usize::try_from(value)
+            && self.choose(ids, position)
         {
+            if row >= 0 {
+                // The choice may change other rows, and which there are.
+                self.scroll_options(self.first_shown_option.get());
+            }
+            self.update_changed();
             return;
         }
         if ids != Self::IDS_OPTION_DIFFICULTY
             && let Some(option) = PerformanceOptions::find_callback_ids_name(ids)
         {
             let percent = value as f32 * 0.01;
-            set_option_value(&option, percent);
+            option.set(percent);
             let followers: &[StringId] = match ids {
                 Self::IDS_OPTION_SOUND_EFFECTS_VOLUME => &[Self::IDS_OPTION_INTERFACE_VOLUME],
                 Self::IDS_OPTION_MUSIC_VOLUME => &[Self::IDS_OPTION_AMBIENT_VOLUME],
-                Self::IDS_OPTION_ASTEROIDS => {
-                    &[Self::IDS_OPTION_NEBULA, Self::IDS_OPTION_SUN_EFFECT]
-                }
                 _ => &[],
             };
             for &follower in followers {
-                set_option_value(
-                    &PerformanceOptions::require_callback_ids_name(follower),
-                    percent,
-                );
+                PerformanceOptions::set_value(follower, percent);
             }
         }
         match ids {
@@ -1958,7 +1654,7 @@ impl NeuroNetPreferences {
                     PerformanceOptionsEnumOptionType::DifficultyScale,
                 ) != scale
                 {
-                    set_option_value(&PerformanceOptions::require_callback_ids_name(ids), scale);
+                    PerformanceOptions::set_value(ids, scale);
                     if ClientMain::has_server() && Player::client_id() != ClientId::none() {
                         ClientMain::server().request_difficulty_scale(scale, Player::client_id());
                     }
@@ -1979,61 +1675,6 @@ impl NeuroNetPreferences {
                     music.release();
                 }
             }
-            Self::IDS_OPTION_RESOLUTION => {
-                let Some(mode) = usize::try_from(value)
-                    .ok()
-                    .and_then(|index| self.resolutions.borrow().get(index).copied())
-                else {
-                    return;
-                };
-                self.chosen_size.set((mode.width, mode.height));
-                self.chosen_is32_bit.set(mode.bits_per_pixel == 32);
-                let mut text = String::new();
-                Self::format_resolution(
-                    &mut text,
-                    mode.width,
-                    mode.height,
-                    true,
-                    self.chosen_is32_bit.get(),
-                );
-                self.show_chosen(row, value, &text);
-            }
-            Self::IDS_OPTION_WINDOW_MODE => {
-                if let Some(&mode) = WindowMode::OFFERED.get(value.max(0) as usize) {
-                    self.chosen_window_mode.set(mode);
-                    self.show_chosen(row, value, &Self::window_mode_name(mode));
-                    let resolution_row =
-                        Self::find_interface_row(&self.rc(), Self::IDS_OPTION_RESOLUTION);
-                    if row >= 0 && resolution_row >= 0 {
-                        self.gray_option_row(resolution_row);
-                    }
-                }
-            }
-            Self::IDS_OPTION_ANTI_ALIASING => {
-                if let Some(&anti_aliasing) =
-                    Self::offered_anti_aliasing().get(value.max(0) as usize)
-                {
-                    self.chosen_anti_aliasing.set(anti_aliasing);
-                    self.show_chosen(row, value, &Self::anti_aliasing_name(anti_aliasing));
-                }
-            }
-            Self::IDS_OPTION_LIGHTING => {
-                if let Some(&lighting) = Self::offered_lighting().get(value.max(0) as usize) {
-                    self.chosen_lighting.set(lighting);
-                    self.show_chosen(row, value, &Self::lighting_name(lighting));
-                }
-            }
-            Self::IDS_OPTION_PERFORMANCE_METRICS => {
-                if let Some(&metrics) = PerformanceMetrics::ALL.get(value.max(0) as usize) {
-                    set_option_value(
-                        &PerformanceOptions::require_callback(
-                            PerformanceOptions::PERFORMANCE_METRICS,
-                        ),
-                        metrics.value(),
-                    );
-                    self.show_chosen(row, value, &Self::performance_metrics_name(metrics));
-                }
-            }
             Self::IDS_OPTION_GAMMA if row >= 0 => {
                 self.controls().option_small_texts[row as usize]
                     .replace_text(Some(&format!("{:.2}", value as f32 * 0.01)));
@@ -2047,26 +1688,16 @@ impl NeuroNetPreferences {
             Self::IDS_OPTION_INTERFACE_VOLUME if row >= 0 => {
                 InterfaceSound::play_looped(InterfaceSoundId::InterfaceTest)
             }
-            Self::IDS_OPTION_GRAPHICS_DETAIL => self.spread_detail(value),
             _ => {}
         }
-        self.update_changed(StringId::Invalid, -1.0);
+        self.update_changed();
     }
-    pub fn set_resolution(
-        &self,
-        size: (u32, u32),
-        is32_bit: bool,
-        window_mode: WindowMode,
-        anti_aliasing: AntiAliasing,
-        lighting: Lighting,
-    ) -> bool {
+    pub fn set_resolution(&self, size: (u32, u32), window_mode: WindowMode) -> bool {
         let mode = ClientConfig::current().display.as_ref().duplicate();
         mode.window_mode.set(window_mode);
-        mode.anti_aliasing.set(anti_aliasing);
-        mode.lighting.set(lighting);
         mode.width.set(size.0);
         mode.height.set(size.1);
-        mode.color_bpp.set(if is32_bit { 32 } else { 16 });
+        mode.color_bpp.set(32);
         if !self.in_game.get() {
             BaseSupport::refresh_view();
         }
@@ -2078,14 +1709,9 @@ impl NeuroNetPreferences {
         false
     }
     pub fn set_check_option(&self, ids: StringId, value: i32, row: i32) {
-        if ids == Self::IDS_OPTION_ENVIRONMENT_MAPS
-            && !RenderHost::pipeline().borrow().abilities().cube_maps()
-        {
-            return;
-        }
         let value = i32::from(value > 0);
         if let Some(option) = PerformanceOptions::find_callback_ids_name(ids) {
-            set_option_value(&option, value as f32);
+            option.set(value as f32);
             if !self.apply_options_when_read.get() && row >= 0 {
                 Self::set_text_resource(
                     &self.controls().option_toggle_texts[row as usize],
@@ -2115,51 +1741,23 @@ impl NeuroNetPreferences {
                 self.layout_rows(StringId::Invalid);
             }
         }
-        self.update_changed(ids, value as f32);
+        if row >= 0 {
+            self.layout_rows(Self::IDS_OPTION_QUALITY);
+        }
+        self.update_changed();
     }
-    pub fn update_changed(&self, ids: StringId, value: f32) {
+    pub fn update_changed(&self) {
         if self.apply_options_when_read.get() {
             return;
         }
-        let controls = self.controls();
-        let mut changed = !self.display_unchanged();
-        let count = self.option_values_when_shown.borrow().len() as i32;
-        for option_index in 0..count {
-            if changed {
-                break;
-            }
-            let row_index = option_index - self.first_shown_option.get();
-            let option = Self::get_page_option(&self.rc(), row_index);
-            let shown_value = element(&self.option_values_when_shown, option_index);
-            if option.name_only.get() {
-                continue;
-            }
-            let is_resolution = option.ids.get() == Self::IDS_OPTION_RESOLUTION;
-            if !(0..Self::OPTION_ROW_COUNT).contains(&row_index) {
-                changed = !is_resolution && Self::get_option_row_value(&option) != shown_value;
-                continue;
-            }
-            if option.is_slider.get() {
-                if !is_resolution {
-                    let position = controls
-                        .row_scroll(row_index as usize, option.ids.get())
-                        .get_scroll_position() as u32 as f32;
-                    changed = FloatConversion::float_to_int(shown_value)
-                        != FloatConversion::float_to_int(position);
-                }
-                continue;
-            }
-            let toggle = &controls.option_toggles[row_index as usize];
-            if !toggle.window3_d_base().visible.get() {
-                continue;
-            }
-            changed = if option.ids.get() == ids {
-                shown_value == value
-            } else {
-                (toggle.state.get() as i32) as f32 != shown_value
-            };
-        }
-        self.set_changed(changed);
+        let is_changed = {
+            let values = self.option_values_when_shown.borrow();
+            self.all_page_options()
+                .iter()
+                .zip(values.iter())
+                .any(|(option, &value)| self.get_option_value(option) != value)
+        };
+        self.set_changed(is_changed || !self.display_unchanged());
     }
     pub fn set_changed(&self, changed: bool) {
         self.page_changed.set(changed);
@@ -2276,17 +1874,8 @@ impl NeuroNetPreferences {
         let window = Self::new();
         window.apply_options_when_read.set(true);
         window.read_options(Self::OPTIONS_FILE);
-        let detail = Self::get_default_detail();
-        for (name, value) in [
-            ("default_graphics", detail),
-            ("general_graphics", detail),
-            ("advanced_graphics", 0.0),
-        ] {
-            if let Some(option) = PerformanceOptions::find_callback(Some(name)) {
-                set_option_value(&option, value);
-            }
-        }
-        window.set_options_to_defaults(FloatConversion::float_to_int(detail * 100.0));
+        PerformanceOptions::set_best();
+        window.set_options_to_defaults();
         window.delete();
     }
     pub fn write_census(census: &Rc<CensusWriter>) {
@@ -2347,25 +1936,6 @@ impl NeuroNetPreferences {
             String::new()
         }
     }
-    fn layout_resolution_row(&self, controls: &NeuroNetPreferencesControlSet, row: usize) {
-        let mode = ClientConfig::current().display.clone();
-        let size = (mode.width.get(), mode.height.get());
-        self.display_size.set(size);
-        self.chosen_size.set(size);
-        self.chosen_is32_bit.set(mode.color_bpp.get() == 32);
-        let mut resolution = String::new();
-        Self::format_resolution(
-            &mut resolution,
-            size.0,
-            size.1,
-            true,
-            self.chosen_is32_bit.get(),
-        );
-        let position = self
-            .resolution_position(size, self.chosen_is32_bit.get())
-            .unwrap_or(0);
-        controls.show_choice(row, self.resolutions.borrow().len(), position, &resolution);
-    }
     fn gray_option_row(&self, row: i32) {
         let option = Self::get_page_option(&self.rc(), row);
         let unused = match option.ids.get() {
@@ -2378,48 +1948,10 @@ impl NeuroNetPreferences {
             option.gray_in_game.get() && self.in_game.get() || unused,
         );
     }
-    fn show_chosen(&self, row: i32, position: i32, text: &str) {
-        if row < 0 {
-            return;
-        }
-        let choice = &self.controls().option_choices[row as usize];
-        choice.cycle.set_scroll_position(position);
-        choice.text.replace_text(Some(text));
-        self.layout_rows(Self::IDS_OPTION_APPLY_DISPLAY);
-    }
-    fn spread_detail(&self, value: i32) {
-        for option in current(&self.video_options) {
-            let ids = option.ids.get();
-            let (start, end) = (option.detail_from.get(), option.detail_to.get());
-            if start == -1 || ids == Self::IDS_OPTION_GRAPHICS_DETAIL {
-                continue;
-            }
-            if option.is_slider.get() {
-                let percent = if value <= start {
-                    0
-                } else if value >= end {
-                    100
-                } else {
-                    FloatConversion::double_to_int(
-                        (100.0 / (end - start) as f64) * (value - start) as f64,
-                    )
-                };
-                self.set_slider_option(ids, percent, -1);
-            } else {
-                self.set_check_option(ids, (value >= start && value <= end) as i32, -1);
-            }
-        }
-        set_option_value(
-            &PerformanceOptions::require_callback("general_graphics"),
-            value as f32 * 0.01,
-        );
-        if self.apply_options_when_read.get() {
-            self.layout_rows(Self::IDS_OPTION_GRAPHICS_DETAIL);
-        } else {
-            self.spreading_detail.set(true);
-            self.layout_rows(StringId::Invalid);
-            self.spreading_detail.set(false);
-        }
+    fn open_choice(&self) -> Option<Rc<DropDown>> {
+        let controls = self.controls();
+        let mut choices = controls.option_choices.iter();
+        choices.find(|choice| choice.is_open()).cloned()
     }
     pub fn set_text_resource<T: WindowControl + ?Sized>(control: &Rc<T>, ids: StringId) {
         control.replace_text(Some(&ResourceStrings::load(ids, 64)));
@@ -2428,20 +1960,8 @@ impl NeuroNetPreferences {
         scroll.ui_scroll_base().discrete.set(true);
         scroll.ui_scroll_base().page.set(1.0);
     }
-    pub fn format_resolution(
-        text: &mut String,
-        width: u32,
-        height: u32,
-        show_depth: bool,
-        is32_bit: bool,
-    ) {
-        *text = if !show_depth {
-            format!("{width} x {height}")
-        } else if is32_bit {
-            format!("{width} x {height} x 32")
-        } else {
-            format!("{width} x {height} x 16")
-        };
+    pub fn format_resolution((width, height): (u32, u32)) -> String {
+        format!("{width} x {height}")
     }
     pub fn show_tip(ids: StringId) {
         let tip = ToolTipInfo::new();
@@ -2457,27 +1977,50 @@ impl NeuroNetPreferences {
     }
     pub fn get_page_option(window: &Rc<NeuroNetPreferences>, row: i32) -> Rc<PreferenceOption> {
         let index = window.first_shown_option.get() + row;
-        let options = window.page_options().unwrap_or_default();
+        let options = window.page_options();
         usize::try_from(index)
             .ok()
             .and_then(|index| options.get(index).cloned())
             .unwrap_or_else(PreferenceOption::new)
     }
-    pub fn get_option_row_value(option: &Rc<PreferenceOption>) -> f32 {
-        if option.ids.get() == Self::IDS_OPTION_PERFORMANCE_METRICS {
-            return PerformanceMetrics::current().value();
+    /** An option in the numbers that a slider, a list or a switch has for it, and -1 if it cannot be put back. */
+    fn get_option_value(&self, option: &Rc<PreferenceOption>) -> i32 {
+        let ids = option.ids.get();
+        // What stands here follows from others, or is only chosen and not in use yet.
+        const FOLLOWING: [StringId; 3] = [
+            NeuroNetPreferences::IDS_OPTION_QUALITY,
+            NeuroNetPreferences::IDS_OPTION_RESOLUTION,
+            NeuroNetPreferences::IDS_OPTION_WINDOW_MODE,
+        ];
+        if option.name_only.get() || FOLLOWING.contains(&ids) {
+            return -1;
         }
-        let Some(callback) = PerformanceOptions::find_callback_ids_name(option.ids.get()) else {
-            return -1.0;
+        if let Some(choices) = self.choices_of(ids) {
+            return choices.chosen.map_or(-1, |chosen| chosen as i32);
+        }
+        let Some(callback) = PerformanceOptions::find_callback_ids_name(ids) else {
+            return -1;
         };
-        if option.name_only.get() {
-            return -1.0;
+        let applied = callback.applied();
+        if ids == Self::IDS_OPTION_DIFFICULTY {
+            (applied * 2.0).round() as i32
+        } else if option.is_slider.get() {
+            (applied * 100.0).round() as i32
+        } else {
+            i32::from(applied > 0.999)
         }
-        let applied = applied_value(&callback);
+    }
+    fn set_option(&self, option: &Rc<PreferenceOption>, value: i32) {
         if option.is_slider.get() {
-            return FloatConversion::float_to_long(applied * 100.0) as u32 as f32;
+            self.set_slider_option(option.ids.get(), value, -1);
+        } else {
+            self.set_check_option(option.ids.get(), value, -1);
         }
-        if applied > 0.999 { 1.0 } else { 0.0 }
+    }
+    fn set_to_default(&self, option: &Rc<PreferenceOption>) {
+        if !option.name_only.get() && option.default_percent.get() != -1 {
+            self.set_option(option, option.default_percent.get());
+        }
     }
     pub fn find_interface_row(window: &Rc<NeuroNetPreferences>, ids: StringId) -> i32 {
         let options = window.interface_options.borrow();
@@ -2489,25 +2032,6 @@ impl NeuroNetPreferences {
                     .is_some_and(|option| option.ids.get() == ids)
             })
             .unwrap_or(-1)
-    }
-    pub fn get_default_detail() -> f32 {
-        let geometry = RenderHost::pipeline().borrow().abilities().geometry();
-        let device_detail: f32 = if geometry { 1.0 } else { 0.75 };
-        let megahertz = Timing::get_machine_speed();
-        let processor_detail = if megahertz > 1000 {
-            1.0
-        } else if megahertz >= 800 {
-            if geometry { 0.75 } else { 0.6 }
-        } else if megahertz >= 700 {
-            0.6
-        } else {
-            0.25
-        };
-        if device_detail < processor_detail {
-            device_detail
-        } else {
-            processor_detail
-        }
     }
     pub fn hide_prompt(window: &Rc<NeuroNetPreferences>) {
         let controls = window.controls();
@@ -2618,7 +2142,6 @@ impl Window3D for NeuroNetPreferences {
         self.awaiting_key.set(false);
         self.confirming_display.set(false);
         self.closed.set(false);
-        self.spreading_detail.set(false);
         self.page_changed.set(false);
         self.key_found.set(false);
         self.question_shown.set(false);
@@ -2631,23 +2154,7 @@ impl Window3D for NeuroNetPreferences {
             self.mouse_shown_before_pause.set(NeuroNetPause::suspend());
         }
         self.shown_page.set(PreferencesButton::Keys);
-        let display = ClientConfig::current().display.clone();
-        self.display_size
-            .set((display.width.get(), display.height.get()));
-        self.chosen_size.set(self.display_size.get());
-        self.display_is32_bit
-            .set(ClientConfig::current().display.color_bpp.get() == 32);
-        self.chosen_is32_bit.set(self.display_is32_bit.get());
-        self.display_window_mode
-            .set(ClientConfig::current().display.window_mode.get());
-        self.chosen_window_mode.set(self.display_window_mode.get());
-        self.display_anti_aliasing
-            .set(ClientConfig::current().display.anti_aliasing.get());
-        self.chosen_anti_aliasing
-            .set(self.display_anti_aliasing.get());
-        self.display_lighting
-            .set(ClientConfig::current().display.lighting.get());
-        self.chosen_lighting.set(self.display_lighting.get());
+        self.take_display();
         self.read_options(Self::OPTIONS_FILE);
         self.read_key_groups(Self::KEYS_FILE);
         self.first_shown_option.set(0);
@@ -2777,6 +2284,15 @@ impl Window3D for NeuroNetPreferences {
                 .replace_text(Some(&format!("{:.0}", self.confirm_seconds_left.get())));
         }
     }
+    fn on_mouse_wheel(&self) -> bool {
+        let scroll = &self.controls().options_scroll;
+        if !scroll.window3_d_base().visible.get() {
+            return false;
+        }
+        let step = if Mouse::wheel() > 0 { -1 } else { 1 };
+        self.scroll_options(self.first_shown_option.get() + step);
+        true
+    }
     fn on_mouse_button(&self, mouse_event: &Rc<WindowEvent>) -> bool {
         if self.awaiting_key.get() {
             let key = mouse_event.key.get();
@@ -2816,6 +2332,10 @@ impl Window3D for NeuroNetPreferences {
         if !state.down || key != VirtualKey::Escape {
             return false;
         }
+        if let Some(choice) = self.open_choice() {
+            choice.close();
+            return true;
+        }
         if self.question_shown.get() {
             self.cancel();
             return true;
@@ -2846,6 +2366,10 @@ impl Window3D for NeuroNetPreferences {
                 WindowManager::draw_anchored(&window);
             }
             child = window.window3_d_base().next();
+        }
+        if let Some(choice) = self.open_choice() {
+            NeuroNet::flush_controls();
+            choice.draw_list();
         }
     }
 }
@@ -2896,13 +2420,6 @@ impl WindowControl for NeuroNetPreferences {
 
 impl IDataViewOwner for NeuroNetPreferences {}
 
-pub struct OptionChoice {
-    pub cycle: Rc<UICycle>,
-    pub r#box: Rc<dyn WireStaticControl>,
-    pub cycle_box: Rc<dyn WireStaticControl>,
-    pub text: Rc<dyn TextControl>,
-}
-
 pub struct NeuroNetPreferencesControlSet {
     pub this: Weak<Self>,
     r#box: Option<Rc<StaticControl>>,
@@ -2948,8 +2465,7 @@ pub struct NeuroNetPreferencesControlSet {
     pub option_small_texts: Vec<Rc<dyn TextControl>>,
     pub option_small_buttons: Vec<Rc<dyn WireButtonControl>>,
     pub option_small_button_texts: Vec<Rc<dyn TextControl>>,
-    pub option_choices: Vec<OptionChoice>,
-    pub option_static_bar: Rc<dyn Window3D>,
+    pub option_choices: Vec<Rc<DropDown>>,
     pub cancel_button: Rc<dyn WireButtonControl>,
     pub cancel_text: Rc<dyn TextControl>,
     pub defaults_button: Rc<dyn WireButtonControl>,
@@ -3126,7 +2642,7 @@ impl NeuroNetPreferencesControlSet {
         let text_top = tab_top + 0.015;
         let interface_text = make_tab_text("InterfaceText", text_top, Window::IDS_GENERAL);
         let keys_text = make_tab_text("keymapText", text_top - step, Window::IDS_CONTROLS);
-        let video_text = make_tab_text("VideoText", text_top - step * 2.0, Window::IDS_PERFORMANCE);
+        let video_text = make_tab_text("VideoText", text_top - step * 2.0, Window::IDS_GRAPHICS);
         let audio_text = make_tab_text("AudioText", text_top - step * 3.0, Window::IDS_AUDIO);
         let credits_text = (!in_game)
             .then(|| make_tab_text("CreditsText", text_top - step * 4.0, Window::IDS_CREDITS));
@@ -3289,51 +2805,11 @@ impl NeuroNetPreferencesControlSet {
                 center,
                 false,
             ));
-            let choice_y = index as f32 * 0.035;
-            let cycle = window.create_cycle(
-                Some(&format!("opt_cycle {index}")),
-                Vec3::new(0.415, 0.219 - choice_y, -1.0),
-                0.012,
-                0.025,
-                ScrollRange {
-                    first: 0,
-                    last: 0,
-                    page: 0,
-                },
-                false,
-            );
-            Window::make_discrete(&(cycle.clone() as Rc<dyn UIScroll>));
-            let choice_box = |name: &str, x: f32, width: f32| {
-                window.create_wire_static(
-                    Some(&format!("{name} {index}")),
-                    Vec3::new(x, 0.412 - choice_y * 2.0, -1.0),
-                    Vec3::new(width, 0.025, 0.0),
-                    false,
-                    StringId::None,
-                    None,
-                )
-            };
-            let (r#box, cycle_box) = (
-                choice_box("opt_cycleBox", 0.604, 0.22),
-                choice_box("opt_cycleArrowBox", 0.842, 0.013),
-            );
-            let text = make_text(
-                &format!("opt_cycleText {index}"),
-                "ItemName",
-                Vec3::new(0.301, 0.202 - choice_y, 0.0),
-                0.219,
-                0.03,
-                StringId::None,
-                center,
-                false,
-            );
-            text.set_clickable(true);
-            option_choices.push(OptionChoice {
-                cycle,
-                r#box,
-                cycle_box,
-                text,
-            });
+            option_choices.push(window.create_drop_down(
+                Some(&format!("opt_choice {index}")),
+                Vec3::new(0.192, 0.2095 - index as f32 * 0.035, -1.0),
+                Vec2::new(0.2355, 0.025),
+            ));
         }
 
         let options_scroll = window.create_scroll(
@@ -3349,14 +2825,6 @@ impl NeuroNetPreferencesControlSet {
             false,
         );
         options_scroll.hide();
-        let option_static_bar = window.create_wire_static(
-            Some("opt_static_bar"),
-            Vec3::new(0.31 + Window::SCROLLED_ROW_SHIFT / 2.0, 0.31, -1.0),
-            Vec3::new(0.53 + Window::SCROLLED_ROW_SHIFT, 0.0295, 0.0),
-            false,
-            StringId::None,
-            Some(FrameSides::top_only()),
-        );
         let cancel_button = make_button(
             "opt_cancel_btn",
             Vec3::new(0.301, -0.295, 0.0),
@@ -3753,7 +3221,6 @@ impl NeuroNetPreferencesControlSet {
             option_small_buttons,
             option_small_button_texts,
             option_choices,
-            option_static_bar,
             cancel_button,
             cancel_text,
             defaults_button,
@@ -3790,28 +3257,12 @@ impl NeuroNetPreferencesControlSet {
         self.option_small_buttons[row].hide();
         self.option_small_button_texts[row].hide();
         self.option_toggle_texts[row].hide();
-        let choice = &self.option_choices[row];
-        choice.cycle.hide();
-        choice.r#box.hide();
-        choice.cycle_box.hide();
-        choice.text.hide();
+        self.option_choices[row].hide();
     }
-    fn show_choice(&self, row: usize, count: usize, position: i32, text: &str) {
+    fn show_choices(&self, row: usize, choices: OptionChoices) {
         let choice = &self.option_choices[row];
-        choice.cycle.set_scroll_range(0, count as i32 - 1);
-        choice.cycle.set_scroll_position(position);
-        choice.text.replace_text(Some(text));
-        choice.cycle.show();
-        choice.r#box.show();
-        choice.cycle_box.show();
-        choice.text.show();
-    }
-    fn row_scroll(&self, row: usize, ids: StringId) -> Rc<dyn UIScroll> {
-        if NeuroNetPreferences::CHOICE_OPTIONS.contains(&ids) {
-            self.option_choices[row].cycle.clone()
-        } else {
-            self.option_scrolls[row].clone()
-        }
+        choice.set_choices(choices.names, choices.chosen, choices.label);
+        choice.show();
     }
     fn shift_option_row(&self, row: usize, shift: f32) {
         let offset = Vec3::new(shift, 0.0, 0.0);
@@ -3823,11 +3274,7 @@ impl NeuroNetPreferencesControlSet {
         self.option_small_buttons[row].move_to(offset);
         self.option_small_button_texts[row].move_to(offset);
         self.option_toggle_texts[row].move_to(offset);
-        let choice = &self.option_choices[row];
-        choice.cycle.move_to(offset);
-        choice.r#box.move_to(offset * 2.0);
-        choice.cycle_box.move_to(offset * 2.0);
-        choice.text.move_to(offset);
+        self.option_choices[row].move_to(offset);
     }
     fn set_option_row_grayed(&self, row: usize, grayed: bool) {
         let color = if grayed {
@@ -3852,13 +3299,7 @@ impl NeuroNetPreferencesControlSet {
         let scroll = self.option_scrolls[row].ui_scroll_base();
         scroll.use_color.set(grayed);
         scroll.enabled.set(!grayed);
-        let choice = &self.option_choices[row];
-        set_color(&choice.text, color);
-        choice.cycle.set_colors(color, color);
-        choice.cycle.set_hot_colors(color, color);
-        choice.cycle.ui_scroll_base().enabled.set(!grayed);
-        choice.r#box.set_custom_color(color, grayed);
-        choice.cycle_box.set_custom_color(color, grayed);
+        self.option_choices[row].set_grayed(grayed);
     }
     pub fn r#box(&self) -> Rc<StaticControl> {
         self.r#box

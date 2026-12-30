@@ -66,7 +66,7 @@ thread_local! {
 
 type WindowFactory = fn() -> Rc<dyn Window3D>;
 
-const WINDOW_FACTORIES: [(&str, WindowFactory); 64] = [
+const WINDOW_FACTORIES: [(&str, WindowFactory); 65] = [
     ("ButtonControl", || {
         crate::interface::ButtonControlBase::new_rc()
     }),
@@ -102,6 +102,7 @@ const WINDOW_FACTORIES: [(&str, WindowFactory); 64] = [
     }),
     ("UIScrollTable", || crate::interface::UIScrollTable::new()),
     ("UIScroll", || crate::interface::UIScrollBase::new_rc()),
+    ("DropDown", || crate::interface::DropDown::new()),
     ("UICycle", || crate::interface::UICycle::new()),
     ("UIStaticText", || crate::interface::UIStaticText::new()),
     ("UITextMsgButton", || {
@@ -1074,6 +1075,7 @@ impl WindowManagerWindowEvents {
     pub fn wheel(&self) -> bool {
         let window = WindowManager::capture().or_else(WindowManager::find_window);
         window.is_some_and(|window| WindowManager::anchored(&window, || window.on_mouse_wheel()))
+            || WindowManager::find_open(|window| window.on_mouse_wheel()).is_some()
     }
     pub fn character(&self) -> bool {
         if let Some(focus) = WindowManager::with_focus_window(|focus| focus.borrow().clone()) {
