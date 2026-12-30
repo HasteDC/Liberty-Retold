@@ -19,10 +19,6 @@ use glam::Affine3;
 
 const QUEUE_COUNT: usize = 4;
 
-/** How many times more particles the graphics card has room for than the settings ask for. They were chosen for the
-processor, and in a battle of many ships run out in every frame, which ends effects early. */
-const CARD_POOL_GROWTH: u32 = 32;
-
 /** The pools whose particles the graphics card moves and draws. */
 pub(crate) struct CardPools {
     pub basic: Rc<RefCell<FxCardPool>>,
@@ -32,8 +28,8 @@ pub(crate) struct CardPools {
 
 impl CardPools {
     fn new(options: &AlchemyOptions, pipeline: &RenderPipelineRef) -> Option<CardPools> {
-        let size = |pool: i32| pool.max(0) as u32 * CARD_POOL_GROWTH;
-        let sizes = [options.basic_pool, options.rect_pool, options.perp_pool].map(size);
+        let sizes = [options.basic_pool, options.rect_pool, options.perp_pool]
+            .map(|pool| pool.max(0) as u32);
         if !pipeline.borrow_mut().create_particles(sizes.iter().sum()) {
             return None;
         }

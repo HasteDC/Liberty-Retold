@@ -5,12 +5,13 @@ pub(crate) struct SurfaceRules;
 
 impl SurfaceRules {
     /** Parts of the names of materials, the first that is found decides. */
-    const NAMES: [(&str, Surface); 13] = [
+    const NAMES: [(&str, Surface); 14] = [
         ("nomad", Surface::Organic),
         ("rock", Surface::Rock),
         ("asteroid", Surface::Rock),
         ("_ice", Surface::Ice),
         ("ast_", Surface::Rock),
+        ("debris", Surface::Metal),
         ("metal", Surface::Metal),
         ("steel", Surface::Metal),
         ("chrome", Surface::Metal),
@@ -25,7 +26,7 @@ impl SurfaceRules {
         let by_type = match type_name {
             "SinglePassMaterial" | "SinglePassTwoMaterial" => Surface::Paint,
             "DcDtEt" | "EcEt" | "EcEtTwo" => Surface::Emissive,
-            // Only rock, ice and what the Nomads grow have a detail map in space.
+            // In space it is mostly rock that has a detail map.
             "BtDetailMapMaterial" | "BtDetailMapTwoMaterial" => Surface::Rock,
             "GlassMaterial" => return Surface::Glass,
             "NomadMaterial" => return Surface::Organic,
@@ -74,6 +75,8 @@ mod tests {
         }
         for type_name in ["BtDetailMapMaterial", "BtDetailMapTwoMaterial"] {
             assert_eq!(surface_of(type_name, "detailmap_b"), Surface::Rock);
+            let scrap = surface_of(type_name, "detailmap_debrisfield");
+            assert_eq!(scrap, Surface::Metal);
         }
         assert_eq!(surface_of("HighGlassMaterial", "x"), Surface::Glass);
         assert_eq!(surface_of("NomadMaterial", "x"), Surface::Organic);
